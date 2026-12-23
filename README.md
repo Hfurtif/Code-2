@@ -22,6 +22,14 @@ Tests unitaires locaux :
 ./gradlew :app:testDebugUnitTest
 ```
 
+## GitHub Actions
+
+Le workflow `.github/workflows/android-build.yml` se déclenche automatiquement à chaque `push` ou `pull_request` sur `main`/`master` (et manuellement via l'onglet **Actions > Build Android (Code) > Run workflow**).
+
+- Il lance les tests unitaires (`:app:testDebugUnitTest`), compile l'APK Debug (`:app:assembleDebug`) et le publie en artefact téléchargeable (`code-debug-apk`).
+- Si les secrets GitHub `KEYSTORE_BASE64`, `STORE_PASSWORD` et `KEY_PASSWORD` sont configurés, il génère et publie également les builds Release signés (`app/build/outputs/apk/release/*.apk` et `.aab`).
+
+
 ## Sécurité et confidentialité
 
 - Aucune clé API n'est présente dans le code source, les ressources ou `BuildConfig`. Les clés (Gemini, Tavily, Firecrawl) sont saisies par l'utilisateur et chiffrées localement avec **Android Keystore (AES-256-GCM)**.
