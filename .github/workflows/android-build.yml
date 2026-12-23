@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   build:
-    name: Build APK & Tests
+    name: APK Debug & Tests
     runs-on: ubuntu-latest
 
     steps:
@@ -51,14 +51,11 @@ jobs:
             ls -la "$SDK_ROOT" || true
             exit 1
           fi
-          echo "SDKMANAGER=$SDKMANAGER"
 
           { yes || true; } | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null
           if ! "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-37.0" "build-tools;37.0.0"; then
-            echo "Nouvel essai avec platforms;android-37..."
             "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-37" "build-tools;37.0.0"
           fi
-          ls -la "$SDK_ROOT/platforms" "$SDK_ROOT/build-tools"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
@@ -67,7 +64,7 @@ jobs:
         shell: bash
         run: |
           if [ -f debug.keystore.base64 ] && [ -s debug.keystore.base64 ]; then
-            tr -d '\n\r ' < debug.keystore.base64 | base64 -d > debug.keystore
+            tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore
             echo "debug.keystore restauré depuis debug.keystore.base64"
           else
             keytool -genkeypair -v \
@@ -100,26 +97,77 @@ jobs:
       - name: Run local unit tests
         run: ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
 
+  release:
+    name: Build Release signé (optionnel)
+    needs: build
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+
+    steps:
       - name: Check optional release signing secrets
         id: release_secrets
-        if: github.event_name != 'pull_request'
+        shell: bash
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
-          else
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$STORE_PASSWORD" ] || [ -z "$KEY_PASSWORD" ]; then
             echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "Secrets de signature Release non configurés — étape ignorée." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Decode release keystore
+      - name: Checkout repository
         if: steps.release_secrets.outputs.enabled == 'true'
+        uses: actions/checkout@v5
+
+      - name: Set up JDK 21
+        if: steps.release_secrets.outputs.enabled == 'true'
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Decode and validate release keystore
+        if: steps.release_secrets.outputs.enabled == 'true'
+        shell: bash
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
         run: |
-          tr -d '\n\r ' <<<"$KEYSTORE_BASE64" | base64 -d > "${RUNNER_TEMP}/upload-key.jks"
+          KEYSTORE_FILE="${RUNNER_TEMP}/upload-key.jks"
+          if ! printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$KEYSTORE_FILE"; then
+            echo "::error::Le secret KEYSTORE_BASE64 n'est pas un base64 valide. Re-générez-le avec : base64 -w 0 my-upload-key.jks"
+            exit 1
+          fi
+          if ! keytool -list -keystore "$KEYSTORE_FILE" -storepass "$STORE_PASSWORD" -alias upload > /dev/null 2>&1; then
+            echo "::error::Impossible d'ouvrir le keystore Release (vérifiez STORE_PASSWORD et que l'alias est bien 'upload')."
+            exit 1
+          fi
+
+      - name: Configure Android SDK (API 37)
+        if: steps.release_secrets.outputs.enabled == 'true'
+        shell: bash
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+          SDKMANAGER="$(command -v sdkmanager || find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager 2>/dev/null | sort -V | tail -n 1 || true)"
+          { yes || true; } | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null
+          if ! "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-37.0" "build-tools;37.0.0"; then
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-37" "build-tools;37.0.0"
+          fi
+
+      - name: Set up Gradle
+        if: steps.release_secrets.outputs.enabled == 'true'
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Make gradlew executable
+        if: steps.release_secrets.outputs.enabled == 'true'
+        run: chmod +x ./gradlew
 
       - name: Build signed Release APK & AAB
         if: steps.release_secrets.outputs.enabled == 'true'
