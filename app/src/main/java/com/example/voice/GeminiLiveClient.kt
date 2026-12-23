@@ -1,0 +1,439 @@
+package com.example.voice
+
+import android.annotation.SuppressLint
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.AudioTrack
+import android.media.MediaRecorder
+import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.NoiseSuppressor
+import android.util.Base64
+import com.example.tools.PhoneToolDefinitions
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.ByteString
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.concurrent.TimeUnit
+import kotlin.math.sqrt
+
+data class LiveToolCall(
+    val id: String,
+    val name: String,
+    val args: JSONObject
+)
+
+interface GeminiLiveCallbacks {
+    fun onConnected()
+    fun onListening()
+    fun onSpeaking()
+    fun onThinking()
+    fun onUserTranscript(text: String)
+    fun onAssistantTranscript(text: String)
+    fun onAudioLevel(level: Float)
+    fun onToolCall(call: LiveToolCall)
+    fun onInterrupted()
+    fun onClosed(reasonFr: String?)
+    fun onError(messageFr: String)
+}
+
+/**
+ * Client WebSocket natif pour Gemini Live API (BidiGenerateContent).
+ * - Entrée audio : PCM 16 bits 16 kHz mono (AudioRecord VOICE_COMMUNICATION + AEC + NS)
+ * - Sortie audio : PCM 16 bits 24 kHz mono (AudioTrack)
+ * - Interruption immédiate (barge-in), transcription des deux côtés, appel de fonctions.
+ */
+class GeminiLiveClient(
+    private val callbacks: GeminiLiveCallbacks
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val okHttpClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(0, TimeUnit.MILLISECONDS)
+        .pingInterval(20, TimeUnit.SECONDS)
+        .build()
+
+    @Volatile
+    private var webSocket: WebSocket? = null
+    private var audioRecord: AudioRecord? = null
+    private var audioTrack: AudioTrack? = null
+    private var echoCanceler: AcousticEchoCanceler? = null
+    private var noiseSuppressor: NoiseSuppressor? = null
+    private var captureJob: Job? = null
+
+    @Volatile
+    private var isMuted: Boolean = false
+
+    @Volatile
+    private var pushToTalkMode: Boolean = false
+
+    @Volatile
+    private var pttActive: Boolean = false
+
+    @Volatile
+    private var setupComplete: Boolean = false
+
+    fun start(
+        apiKey: String,
+        model: String,
+        voiceName: String,
+        systemInstruction: String,
+        pushToTalk: Boolean
+    ) {
+        stop()
+        pushToTalkMode = pushToTalk
+        pttActive = false
+        isMuted = false
+        setupComplete = false
+
+        val cleanKey = apiKey.trim()
+        if (cleanKey.isBlank()) {
+            callbacks.onError("Ajoutez votre clé API Gemini dans Réglages > Clé pour lancer une session vocale.")
+            return
+        }
+
+        val url = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=$cleanKey"
+        val request = Request.Builder().url(url).build()
+
+        callbacks.onThinking()
+        webSocket = okHttpClient.newWebSocket(request, object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                val setupModel = if (model.startsWith("models/")) model else "models/$model"
+                val setupPayload = JSONObject().put(
+                    "setup",
+                    JSONObject()
+                        .put("model", setupModel)
+                        .put(
+                            "generationConfig",
+                            JSONObject()
+                                .put("responseModalities", JSONArray().put("AUDIO"))
+                                .put(
+                                    "speechConfig",
+                                    JSONObject().put(
+                                        "voiceConfig",
+                                        JSONObject().put(
+                                            "prebuiltVoiceConfig",
+                                            JSONObject().put("voiceName", voiceName.ifBlank { "Puck" })
+                                        )
+                                    )
+                                )
+                        )
+                        .put("inputAudioTranscription", JSONObject())
+                        .put("outputAudioTranscription", JSONObject())
+                        .put(
+                            "systemInstruction",
+                            JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemInstruction)))
+                        )
+                        .put("tools", PhoneToolDefinitions.buildToolsArray())
+                )
+                webSocket.send(setupPayload.toString())
+            }
+
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                handleServerMessage(text)
+            }
+
+            override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                handleServerMessage(bytes.utf8())
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                val code = response?.code
+                val msg = when (code) {
+                    401, 403 -> "Clé API invalide ou accès refusé pour Gemini Live."
+                    429 -> "Quota Gemini dépassé (429). Réessayez dans un instant."
+                    404 -> "Modèle vocal introuvable. Vérifiez-le dans Réglages > Modèles Gemini."
+                    else -> "Connexion vocale interrompue : ${t.localizedMessage ?: "vérifiez votre réseau"}."
+                }
+                cleanupAudio()
+                callbacks.onError(msg)
+            }
+
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                cleanupAudio()
+                val friendly = if (code == 1000) null else "Session terminée ($code)."
+                callbacks.onClosed(friendly)
+            }
+        })
+    }
+
+    fun setMuted(muted: Boolean) {
+        isMuted = muted
+    }
+
+    fun setPushToTalkActive(active: Boolean) {
+        val wasActive = pttActive
+        pttActive = active
+        if (active) {
+            // Interrompre immédiatement Code si l'utilisateur appuie pour parler
+            flushPlayback()
+            callbacks.onListening()
+        } else if (wasActive && setupComplete) {
+            // Indique au serveur que l'utilisateur a fini son tour
+            val msg = JSONObject().put(
+                "realtimeInput",
+                JSONObject().put("audioStreamEnd", true)
+            )
+            webSocket?.send(msg.toString())
+            callbacks.onThinking()
+        }
+    }
+
+    fun sendToolResponse(callId: String, name: String, responseObj: JSONObject) {
+        val payload = JSONObject().put(
+            "toolResponse",
+            JSONObject().put(
+                "functionResponses",
+                JSONArray().put(
+                    JSONObject()
+                        .put("id", callId)
+                        .put("name", name)
+                        .put("response", JSONObject().put("output", responseObj))
+                )
+            )
+        )
+        webSocket?.send(payload.toString())
+    }
+
+    fun stop() {
+        captureJob?.cancel()
+        captureJob = null
+        cleanupAudio()
+        runCatching { webSocket?.close(1000, "Session terminée par l'utilisateur") }
+        webSocket = null
+        setupComplete = false
+    }
+
+    fun release() {
+        stop()
+        scope.cancel()
+    }
+
+    private fun handleServerMessage(rawJson: String) {
+        val root = runCatching { JSONObject(rawJson) }.getOrNull() ?: return
+
+        if (root.has("setupComplete")) {
+            setupComplete = true
+            startAudioEngines()
+            callbacks.onConnected()
+            if (!pushToTalkMode) {
+                callbacks.onListening()
+            }
+            return
+        }
+
+        val toolCall = root.optJSONObject("toolCall")
+        if (toolCall != null) {
+            val calls = toolCall.optJSONArray("functionCalls")
+            if (calls != null) {
+                for (i in 0 until calls.length()) {
+                    val item = calls.optJSONObject(i) ?: continue
+                    val id = item.optString("id", "call_$i")
+                    val name = item.optString("name", "")
+                    val args = item.optJSONObject("args") ?: JSONObject()
+                    if (name.isNotBlank()) {
+                        callbacks.onToolCall(LiveToolCall(id, name, args))
+                    }
+                }
+            }
+            return
+        }
+
+        val serverContent = root.optJSONObject("serverContent") ?: return
+
+        if (serverContent.optBoolean("interrupted", false)) {
+            flushPlayback()
+            callbacks.onInterrupted()
+            return
+        }
+
+        serverContent.optJSONObject("inputTranscription")?.optString("text")?.takeIf { it.isNotBlank() }?.let {
+            callbacks.onUserTranscript(it)
+        }
+
+        serverContent.optJSONObject("outputTranscription")?.optString("text")?.takeIf { it.isNotBlank() }?.let {
+            callbacks.onAssistantTranscript(it)
+        }
+
+        val modelTurn = serverContent.optJSONObject("modelTurn")
+        val parts = modelTurn?.optJSONArray("parts")
+        if (parts != null) {
+            for (i in 0 until parts.length()) {
+                val part = parts.optJSONObject(i) ?: continue
+                val inlineData = part.optJSONObject("inlineData")
+                if (inlineData != null) {
+                    val mime = inlineData.optString("mimeType", "")
+                    val dataB64 = inlineData.optString("data", "")
+                    if (mime.startsWith("audio/pcm") && dataB64.isNotEmpty()) {
+                        val pcm = Base64.decode(dataB64, Base64.DEFAULT)
+                        playPcm24k(pcm)
+                        callbacks.onSpeaking()
+                    }
+                }
+            }
+        }
+
+        if (serverContent.optBoolean("turnComplete", false)) {
+            if (!pushToTalkMode && !isMuted) {
+                callbacks.onListening()
+            }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun startAudioEngines() {
+        // Lecteur PCM 24 kHz mono
+        val outBufSize = AudioTrack.getMinBufferSize(
+            OUTPUT_SAMPLE_RATE,
+            AudioFormat.CHANNEL_OUT_MONO,
+            AudioFormat.ENCODING_PCM_16BIT
+        ).coerceAtLeast(4800)
+
+        audioTrack = AudioTrack.Builder()
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+            )
+            .setAudioFormat(
+                AudioFormat.Builder()
+                    .setSampleRate(OUTPUT_SAMPLE_RATE)
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                    .build()
+            )
+            .setBufferSizeInBytes(outBufSize * 2)
+            .setTransferMode(AudioTrack.MODE_STREAM)
+            .build()
+            .apply { play() }
+
+        // Enregistreur PCM 16 kHz mono avec VOICE_COMMUNICATION (AEC + réduction de bruit)
+        val inBufSize = AudioRecord.getMinBufferSize(
+            INPUT_SAMPLE_RATE,
+            AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT
+        ).coerceAtLeast(3200)
+
+        val recorder = runCatching {
+            AudioRecord(
+                MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                INPUT_SAMPLE_RATE,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT,
+                inBufSize * 2
+            )
+        }.getOrNull()
+
+        if (recorder == null || recorder.state != AudioRecord.STATE_INITIALIZED) {
+            callbacks.onError("Impossible d'ouvrir le microphone. Vérifiez la permission micro.")
+            return
+        }
+
+        if (AcousticEchoCanceler.isAvailable()) {
+            echoCanceler = runCatching { AcousticEchoCanceler.create(recorder.audioSessionId)?.apply { enabled = true } }.getOrNull()
+        }
+        if (NoiseSuppressor.isAvailable()) {
+            noiseSuppressor = runCatching { NoiseSuppressor.create(recorder.audioSessionId)?.apply { enabled = true } }.getOrNull()
+        }
+
+        audioRecord = recorder
+        recorder.startRecording()
+
+        captureJob = scope.launch {
+            val readBuf = ByteArray(1600) // ~50 ms @ 16kHz 16-bit mono
+            while (isActive && setupComplete) {
+                val read = recorder.read(readBuf, 0, readBuf.size)
+                if (read > 0) {
+                    val shouldSend = !isMuted && (!pushToTalkMode || pttActive)
+                    if (shouldSend) {
+                        val level = computeRmsNormalized(readBuf, read)
+                        callbacks.onAudioLevel(level)
+                        val b64 = Base64.encodeToString(readBuf.copyOf(read), Base64.NO_WRAP)
+                        val payload = JSONObject().put(
+                            "realtimeInput",
+                            JSONObject().put(
+                                "audio",
+                                JSONObject()
+                                    .put("mimeType", "audio/pcm;rate=16000")
+                                    .put("data", b64)
+                            )
+                        )
+                        webSocket?.send(payload.toString())
+                    } else {
+                        callbacks.onAudioLevel(0f)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun playPcm24k(bytes: ByteArray) {
+        val track = audioTrack ?: return
+        runCatching {
+            if (track.playState != AudioTrack.PLAYSTATE_PLAYING) track.play()
+            track.write(bytes, 0, bytes.size, AudioTrack.WRITE_BLOCKING)
+        }
+    }
+
+    private fun flushPlayback() {
+        val track = audioTrack ?: return
+        runCatching {
+            track.pause()
+            track.flush()
+            track.play()
+        }
+    }
+
+    private fun cleanupAudio() {
+        captureJob?.cancel()
+        captureJob = null
+        runCatching { echoCanceler?.release() }
+        echoCanceler = null
+        runCatching { noiseSuppressor?.release() }
+        noiseSuppressor = null
+        runCatching {
+            audioRecord?.stop()
+            audioRecord?.release()
+        }
+        audioRecord = null
+        runCatching {
+            audioTrack?.stop()
+            audioTrack?.release()
+        }
+        audioTrack = null
+    }
+
+    private fun computeRmsNormalized(pcm: ByteArray, length: Int): Float {
+        var sumSq = 0.0
+        val samples = length / 2
+        if (samples == 0) return 0f
+        var i = 0
+        while (i + 1 < length) {
+            val lo = pcm[i].toInt() and 0xFF
+            val hi = pcm[i + 1].toInt()
+            val sample = (hi shl 8) or lo
+            val norm = sample / 32768.0
+            sumSq += norm * norm
+            i += 2
+        }
+        val rms = sqrt(sumSq / samples).toFloat()
+        return (rms * 4.2f).coerceIn(0f, 1f)
+    }
+
+    companion object {
+        private const val INPUT_SAMPLE_RATE = 16000
+        private const val OUTPUT_SAMPLE_RATE = 24000
+    }
+}

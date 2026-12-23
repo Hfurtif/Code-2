@@ -1,0 +1,23 @@
+<resources>
+    <string name="app_name">Code</string>
+    <string name="nav_code">Code</string>
+    <string name="nav_today">Aujourd\'hui</string>
+    <string name="nav_memory">Mémoire</string>
+    <string name="nav_files">Fichiers</string>
+    <string name="action_history">Historique</string>
+    <string name="action_settings">Réglages</string>
+    <string name="action_back">Retour</string>
+    <string name="action_write">Écrire</string>
+    <string name="action_send">Envoyer</string>
+    <string name="action_new_conversation">Nouvelle conversation</string>
+    <string name="composer_placeholder">Message à %1$s…</string>
+    <string name="sphere_description">Sphère interactive de %1$s</string>
+    <string name="greeting_morning">Bonjour, %1$s.</string>
+    <string name="greeting_afternoon">Bon après-midi, %1$s.</string>
+    <string name="greeting_evening">Bonsoir, %1$s.</string>
+    <string name="onboarding_skip">Passer pour l\'instant</string>
+    <string name="onboarding_next">Continuer</string>
+    <string name="onboarding_finish">Commencer</string>
+    <string name="accessibility_service_label">Contrôle de Code</string>
+    <string name="accessibility_service_description">Permet à Code de lire et d\'interagir avec l\'écran uniquement à votre demande (désactivé par défaut). Les champs mots de passe, codes PIN et cartes bancaires sont toujours masqués et protégés.</string>
+</resources>

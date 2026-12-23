@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/bg_widget_code"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingHorizontal="18dp"
+    android:paddingVertical="14dp">
+
+    <TextView
+        android:id="@+id/widget_title"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:text="Code"
+        android:textColor="#F2EFE8"
+        android:textSize="20sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/widget_btn_write"
+        android:layout_width="wrap_content"
+        android:layout_height="38dp"
+        android:layout_marginEnd="8dp"
+        android:background="@drawable/bg_widget_btn_secondary"
+        android:gravity="center"
+        android:paddingHorizontal="14dp"
+        android:text="Écrire"
+        android:textColor="#F2EFE8"
+        android:textSize="13sp" />
+
+    <TextView
+        android:id="@+id/widget_btn_voice"
+        android:layout_width="wrap_content"
+        android:layout_height="38dp"
+        android:background="@drawable/bg_widget_btn_accent"
+        android:gravity="center"
+        android:paddingHorizontal="14dp"
+        android:text="Parler"
+        android:textColor="#141318"
+        android:textSize="13sp"
+        android:textStyle="bold" />
+
+</LinearLayout>
