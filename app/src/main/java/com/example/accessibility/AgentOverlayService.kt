@@ -10,7 +10,9 @@ import android.content.Intent
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.provider.Settings
 import android.util.TypedValue
 import android.view.Gravity
@@ -20,18 +22,32 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.app.NotificationCompat
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.withTimeoutOrNull
+
+data class OverlayConfirmationRequest(
+    val title: String,
+    val description: String
+)
 
 /**
- * Bulle flottante du Mode Agent affichant l'étape en cours avec un gros bouton STOP.
- * Se replie proprement sur une notification permanente si la superposition n'est pas accordée.
+ * Bulle flottante du Mode Agent et des confirmations hors application.
+ * - Affiche toujours un gros bouton STOP visible.
+ * - Permet de confirmer ou d'annuler une action sensible même lorsqu'une autre app est au premier plan.
+ * - Sans réponse après 30 s, annule automatiquement l'action.
  */
 class AgentOverlayService : Service() {
 
     private var windowManager: WindowManager? = null
     private var bubbleView: View? = null
     private var labelView: TextView? = null
+    private var confirmContainer: LinearLayout? = null
+    private var confirmTitleView: TextView? = null
+    private var confirmDetailView: TextView? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     override fun onCreate() {
         super.onCreate()
@@ -39,77 +55,166 @@ class AgentOverlayService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
-            _stopRequests.tryEmit(Unit)
-            removeBubble()
-            stopSelf()
-            return START_NOT_STICKY
+        when (intent?.action) {
+            ACTION_STOP -> {
+                resolvePendingConfirmation(false)
+                _stopRequests.tryEmit(Unit)
+                removeBubble()
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            ACTION_CONFIRM_YES -> {
+                resolvePendingConfirmation(true)
+                renderCurrentState(currentStepText)
+                return START_NOT_STICKY
+            }
+            ACTION_CONFIRM_NO -> {
+                resolvePendingConfirmation(false)
+                renderCurrentState(currentStepText)
+                return START_NOT_STICKY
+            }
         }
 
-        val stepText = intent?.getStringExtra(EXTRA_STEP_TEXT) ?: "Mode agent actif"
-        startForeground(NOTIF_ID, buildNotification(stepText))
+        val stepText = intent?.getStringExtra(EXTRA_STEP_TEXT) ?: currentStepText
+        currentStepText = stepText
+        startForeground(NOTIF_ID, buildNotification(stepText, activeConfirmation.value))
 
         if (Settings.canDrawOverlays(this)) {
-            showOrUpdateBubble(stepText)
+            mainHandler.post {
+                ensureBubbleAttached()
+                renderCurrentState(stepText)
+            }
         }
         return START_NOT_STICKY
     }
 
     override fun onDestroy() {
+        resolvePendingConfirmation(false)
         removeBubble()
         super.onDestroy()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    private fun showOrUpdateBubble(text: String) {
-        if (bubbleView != null) {
-            labelView?.text = text
-            return
-        }
+    private fun ensureBubbleAttached() {
+        if (bubbleView != null) return
         val wm = getSystemService(WindowManager::class.java) ?: return
         windowManager = wm
 
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(36, 20, 20, 20)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(32, 20, 24, 20)
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#E616151B"))
-                cornerRadius = 64f
+                setColor(Color.parseColor("#F016151B"))
+                cornerRadius = 48f
                 setStroke(2, Color.parseColor("#8E93C9"))
             }
         }
 
+        // Ligne principale : état + bouton STOP toujours présent
+        val topRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+
         val tv = TextView(this).apply {
-            this.text = text
+            text = currentStepText
             setTextColor(Color.parseColor("#F2EFE8"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             maxLines = 2
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = 20
+                marginEnd = 18
             }
         }
         labelView = tv
 
         val stopBtn = Button(this).apply {
-            this.text = "STOP"
+            text = "STOP"
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            setPadding(28, 12, 28, 12)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setPadding(24, 10, 24, 10)
+            minHeight = 0
+            minimumHeight = 0
+            minWidth = 0
+            minimumWidth = 0
             background = GradientDrawable().apply {
                 setColor(Color.parseColor("#D94A4A"))
-                cornerRadius = 40f
+                cornerRadius = 36f
             }
             setOnClickListener {
+                resolvePendingConfirmation(false)
                 _stopRequests.tryEmit(Unit)
                 removeBubble()
                 stopSelf()
             }
         }
+        topRow.addView(tv)
+        topRow.addView(stopBtn)
+        root.addView(topRow)
 
-        container.addView(tv)
-        container.addView(stopBtn)
+        // Zone de confirmation sensible (affichée uniquement lorsqu'une confirmation est en attente)
+        val confirmBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(0, 14, 0, 0)
+        }
+        val cTitle = TextView(this).apply {
+            setTextColor(Color.parseColor("#F2EFE8"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+        }
+        val cDetail = TextView(this).apply {
+            setTextColor(Color.parseColor("#C7C5CD"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setPadding(0, 4, 0, 12)
+            maxLines = 4
+        }
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+        }
+        val cancelBtn = Button(this).apply {
+            text = "Annuler"
+            setTextColor(Color.parseColor("#F2EFE8"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setPadding(24, 10, 24, 10)
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#2B2A34"))
+                cornerRadius = 32f
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = 12 }
+            setOnClickListener {
+                resolvePendingConfirmation(false)
+                renderCurrentState(currentStepText)
+            }
+        }
+        val confirmBtn = Button(this).apply {
+            text = "Confirmer"
+            setTextColor(Color.parseColor("#0E0C11"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setPadding(24, 10, 24, 10)
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#8E93C9"))
+                cornerRadius = 32f
+            }
+            setOnClickListener {
+                resolvePendingConfirmation(true)
+                renderCurrentState(currentStepText)
+            }
+        }
+        btnRow.addView(cancelBtn)
+        btnRow.addView(confirmBtn)
+        confirmBox.addView(cTitle)
+        confirmBox.addView(cDetail)
+        confirmBox.addView(btnRow)
+        root.addView(confirmBox)
+
+        confirmContainer = confirmBox
+        confirmTitleView = cTitle
+        confirmDetailView = cDetail
 
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -123,9 +228,23 @@ class AgentOverlayService : Service() {
         }
 
         runCatching {
-            wm.addView(container, params)
-            bubbleView = container
+            wm.addView(root, params)
+            bubbleView = root
         }
+    }
+
+    private fun renderCurrentState(stepText: String) {
+        labelView?.text = stepText
+        val pending = activeConfirmation.value
+        if (pending != null) {
+            confirmTitleView?.text = pending.title
+            confirmDetailView?.text = pending.description
+            confirmContainer?.visibility = View.VISIBLE
+        } else {
+            confirmContainer?.visibility = View.GONE
+        }
+        val nm = getSystemService(NotificationManager::class.java)
+        nm?.notify(NOTIF_ID, buildNotification(stepText, pending))
     }
 
     private fun removeBubble() {
@@ -133,49 +252,128 @@ class AgentOverlayService : Service() {
         runCatching { windowManager?.removeView(view) }
         bubbleView = null
         labelView = null
+        confirmContainer = null
+        confirmTitleView = null
+        confirmDetailView = null
     }
 
     private fun ensureChannel() {
         val nm = getSystemService(NotificationManager::class.java) ?: return
         if (nm.getNotificationChannel(CHANNEL_ID) == null) {
             nm.createNotificationChannel(
-                NotificationChannel(CHANNEL_ID, "Mode agent Code", NotificationManager.IMPORTANCE_LOW)
+                NotificationChannel(CHANNEL_ID, "Mode agent Code", NotificationManager.IMPORTANCE_HIGH)
             )
         }
     }
 
-    private fun buildNotification(text: String): Notification {
+    private fun buildNotification(text: String, pending: OverlayConfirmationRequest?): Notification {
         val stopPi = PendingIntent.getService(
             this,
             0,
             Intent(this, AgentOverlayService::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_menu_compass)
-            .setContentTitle("Code · Mode agent")
-            .setContentText(text)
+            .setContentTitle(pending?.title ?: "Code · Mode agent")
+            .setContentText(pending?.description ?: text)
             .setOngoing(true)
-            .setSilent(true)
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "STOP", stopPi)
-            .build()
+            .setSilent(pending == null)
+            .setPriority(if (pending != null) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_LOW)
+
+        if (pending != null) {
+            val yesPi = PendingIntent.getService(
+                this,
+                1,
+                Intent(this, AgentOverlayService::class.java).setAction(ACTION_CONFIRM_YES),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val noPi = PendingIntent.getService(
+                this,
+                2,
+                Intent(this, AgentOverlayService::class.java).setAction(ACTION_CONFIRM_NO),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            builder.addAction(android.R.drawable.ic_menu_send, "Confirmer", yesPi)
+            builder.addAction(android.R.drawable.ic_menu_close_clear_cancel, "Annuler", noPi)
+        }
+        builder.addAction(android.R.drawable.ic_delete, "STOP", stopPi)
+        return builder.build()
     }
 
     companion object {
-        private const val CHANNEL_ID = "code_agent_overlay"
+        private const val CHANNEL_ID = "code_agent_overlay_v2"
         private const val NOTIF_ID = 4209
         private const val ACTION_STOP = "com.example.accessibility.AGENT_STOP"
+        private const val ACTION_CONFIRM_YES = "com.example.accessibility.AGENT_CONFIRM_YES"
+        private const val ACTION_CONFIRM_NO = "com.example.accessibility.AGENT_CONFIRM_NO"
         private const val EXTRA_STEP_TEXT = "extra_step_text"
+        const val CONFIRMATION_TIMEOUT_MS = 30_000L
+
+        @Volatile
+        private var currentStepText: String = "Mode agent actif"
+
+        @Volatile
+        private var pendingDeferred: CompletableDeferred<Boolean>? = null
+
+        private val _activeConfirmation = MutableStateFlow<OverlayConfirmationRequest?>(null)
+        val activeConfirmation = _activeConfirmation
 
         private val _stopRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
         val stopRequests = _stopRequests.asSharedFlow()
 
         fun startOrUpdate(context: Context, stepText: String) {
+            currentStepText = stepText
             val intent = Intent(context, AgentOverlayService::class.java).putExtra(EXTRA_STEP_TEXT, stepText)
             runCatching { context.startForegroundService(intent) }
         }
 
+        /**
+         * Affiche une confirmation dans la bulle flottante (même au-dessus d'une autre application).
+         * Annule automatiquement après 30 s sans réponse.
+         */
+        suspend fun requestConfirmation(
+            context: Context,
+            title: String,
+            description: String,
+            timeoutMs: Long = CONFIRMATION_TIMEOUT_MS,
+            stopOnFinish: Boolean = false
+        ): Boolean {
+            if (!Settings.canDrawOverlays(context)) {
+                return false
+            }
+            val previousText = currentStepText
+            val deferred = CompletableDeferred<Boolean>()
+            pendingDeferred?.complete(false)
+            pendingDeferred = deferred
+            _activeConfirmation.value = OverlayConfirmationRequest(title, description)
+            startOrUpdate(context, "Confirmation requise")
+
+            val result = withTimeoutOrNull(timeoutMs) {
+                deferred.await()
+            } ?: false
+
+            if (pendingDeferred === deferred) {
+                pendingDeferred = null
+                _activeConfirmation.value = null
+            }
+            if (stopOnFinish) {
+                stop(context)
+            } else {
+                startOrUpdate(context, previousText)
+            }
+            return result
+        }
+
+        fun resolvePendingConfirmation(approved: Boolean) {
+            val deferred = pendingDeferred
+            pendingDeferred = null
+            _activeConfirmation.value = null
+            deferred?.complete(approved)
+        }
+
         fun stop(context: Context) {
+            resolvePendingConfirmation(false)
             runCatching { context.stopService(Intent(context, AgentOverlayService::class.java)) }
         }
     }

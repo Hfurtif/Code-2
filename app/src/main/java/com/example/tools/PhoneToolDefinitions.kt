@@ -72,7 +72,7 @@ object PhoneToolDefinitions {
             .put(fn("open_recents", "Ouvre les applications récentes.", JSONObject()))
             .put(fn("open_notifications", "Ouvre le volet des notifications.", JSONObject()))
             .put(fn("open_quick_settings", "Ouvre les réglages rapides.", JSONObject()))
-            .put(fn("take_screenshot", "Prend une capture d'écran (Android 11+).", JSONObject()))
+            .put(fn("take_screenshot", "Prend une capture d'écran (Android 11+), l'analyse avec Gemini après confirmation explicite de l'utilisateur et supprime le fichier aussitôt.", obj("question" to prop("STRING", "Question ou détail à observer sur la capture d'écran."))))
             .put(fn("wait_for", "Attend qu'un texte apparaisse à l'écran.", obj("text" to prop("STRING", "Texte attendu."), "timeout_ms" to prop("INTEGER", "Délai max ms.")), listOf("text")))
             .put(fn("run_agent_goal", "Lance le mode agent multi-étapes (max 25 étapes, bulle flottante STOP) pour accomplir une tâche à l'écran.", obj("goal" to prop("STRING", "Objectif clair à accomplir sur le téléphone.")), listOf("goal")))
     }

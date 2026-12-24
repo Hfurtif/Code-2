@@ -179,6 +179,24 @@ class CodeAccessibilityService : AccessibilityService() {
         return false to "Délai dépassé : « $expected » n'est pas apparu."
     }
 
+    /**
+     * Vérifie si un champ sensible (mot de passe, code PIN, OTP, carte bancaire) est visible à l'écran.
+     */
+    fun hasSensitiveFieldOnScreen(): Boolean {
+        val root = rootInActiveWindow ?: return false
+        var visited = 0
+        fun scan(node: AccessibilityNodeInfo?, depth: Int): Boolean {
+            if (node == null || depth > 20 || visited > 300) return false
+            visited++
+            if (node.isVisibleToUser && isSensitiveNode(node)) return true
+            for (i in 0 until node.childCount) {
+                if (scan(node.getChild(i), depth + 1)) return true
+            }
+            return false
+        }
+        return scan(root, 0)
+    }
+
     suspend fun takeScreenshotToCache(): Pair<Boolean, String> {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             return false to "La capture d'écran via accessibilité nécessite Android 11 ou supérieur."
@@ -194,19 +212,38 @@ class CodeAccessibilityService : AccessibilityService() {
                             val soft = hw?.copy(Bitmap.Config.ARGB_8888, false)
                             result.hardwareBuffer.close()
                             if (soft == null) return@runCatching null
+
+                            val maxDim = 1024
+                            val w = soft.width
+                            val h = soft.height
+                            val scaled = if (w > maxDim || h > maxDim) {
+                                val ratio = maxDim.toFloat() / maxOf(w, h).toFloat()
+                                val targetW = (w * ratio).toInt().coerceAtLeast(1)
+                                val targetH = (h * ratio).toInt().coerceAtLeast(1)
+                                Bitmap.createScaledBitmap(soft, targetW, targetH, true).also {
+                                    if (it !== soft) soft.recycle()
+                                }
+                            } else {
+                                soft
+                            }
+
                             val file = File(cacheDir, "code_screen_capture.jpg")
                             FileOutputStream(file).use { out ->
-                                soft.compress(Bitmap.CompressFormat.JPEG, 78, out)
+                                scaled.compress(Bitmap.CompressFormat.JPEG, 72, out)
                             }
-                            soft.recycle()
+                            scaled.recycle()
                             file.absolutePath
                         }.getOrNull()
-                        if (savedPath != null) cont.resume(true to savedPath)
-                        else cont.resume(false to "Impossible d'enregistrer la capture d'écran.")
+                        if (cont.isActive) {
+                            if (savedPath != null) cont.resume(true to savedPath)
+                            else cont.resume(false to "Impossible d'enregistrer la capture d'écran.")
+                        }
                     }
 
                     override fun onFailure(errorCode: Int) {
-                        cont.resume(false to "Capture d'écran impossible (code $errorCode).")
+                        if (cont.isActive) {
+                            cont.resume(false to "Capture d'écran impossible (code $errorCode).")
+                        }
                     }
                 }
             )
@@ -263,6 +300,150 @@ class CodeAccessibilityService : AccessibilityService() {
         return null
     }
 
+    /**
+     * Identifie l'élément réellement visé par tap / long_press / swipe (y compris via coordonnées),
+     * inspecte ses parents et ses enfants, puis décide si une confirmation explicite est requise.
+     */
+    fun inspectActionTarget(
+        action: String,
+        query: String = "",
+        x: Float = -1f,
+        y: Float = -1f,
+        x2: Float = -1f,
+        y2: Float = -1f
+    ): SensitiveActionCheck {
+        val root = rootInActiveWindow ?: return if (query.isNotBlank()) {
+            shouldConfirmGestureAction(
+                packageName = "",
+                visibleTextAndDesc = query.trim(),
+                allIdentifiersAndLabels = query.trim()
+            )
+        } else {
+            SensitiveActionCheck(
+                requiresConfirmation = false,
+                reasonFr = "",
+                targetSummary = action
+            )
+        }
+        val pkg = root.packageName?.toString().orEmpty()
+        val matchedNode = when {
+            query.isNotBlank() -> findNode(root, query.trim(), needClickable = false)
+            x >= 0f && y >= 0f -> findSmallestNodeAt(root, x.toInt(), y.toInt())
+            else -> null
+        }
+        val endNode = if (action == "swipe" && x2 >= 0f && y2 >= 0f) {
+            findSmallestNodeAt(root, x2.toInt(), y2.toInt())
+        } else null
+
+        val visibleLabels = mutableListOf<String>()
+        val keywordSources = mutableListOf<String>()
+        if (query.isNotBlank()) {
+            visibleLabels.add(query.trim())
+            keywordSources.add(query.trim())
+        }
+        if (matchedNode != null) {
+            collectNodeFamilyLabels(matchedNode, visibleLabels, keywordSources)
+        }
+        if (endNode != null && endNode !== matchedNode) {
+            collectNodeFamilyLabels(endNode, visibleLabels, keywordSources)
+        }
+
+        val check = shouldConfirmGestureAction(
+            packageName = pkg,
+            visibleTextAndDesc = visibleLabels.joinToString(" "),
+            allIdentifiersAndLabels = keywordSources.joinToString(" ")
+        )
+        val summary = visibleLabels.firstOrNull { it.isNotBlank() }?.take(60)
+            ?: if (x >= 0f && y >= 0f) "Élément sans libellé (${x.toInt()}, ${y.toInt()})"
+            else "Élément sans libellé"
+        return check.copy(targetSummary = summary)
+    }
+
+    private fun collectNodeFamilyLabels(
+        target: AccessibilityNodeInfo,
+        visibleLabels: MutableList<String>,
+        keywordSources: MutableList<String>
+    ) {
+        // 1. Nœud visé et ses enfants (profondeur limitée)
+        collectSubtreeLabels(target, visibleLabels, keywordSources, depth = 0, maxDepth = 4, maxNodes = 25)
+        // 2. Chaîne de parents (jusqu'à 3 niveaux)
+        var parent = target.parent
+        var level = 0
+        while (parent != null && level < 3) {
+            addSingleNodeLabels(parent, visibleLabels, keywordSources)
+            parent = parent.parent
+            level++
+        }
+    }
+
+    private fun collectSubtreeLabels(
+        node: AccessibilityNodeInfo?,
+        visibleLabels: MutableList<String>,
+        keywordSources: MutableList<String>,
+        depth: Int,
+        maxDepth: Int,
+        maxNodes: Int
+    ) {
+        if (node == null || depth > maxDepth || keywordSources.size >= maxNodes) return
+        addSingleNodeLabels(node, visibleLabels, keywordSources)
+        for (i in 0 until node.childCount) {
+            collectSubtreeLabels(node.getChild(i), visibleLabels, keywordSources, depth + 1, maxDepth, maxNodes)
+            if (keywordSources.size >= maxNodes) break
+        }
+    }
+
+    private fun addSingleNodeLabels(
+        node: AccessibilityNodeInfo,
+        visibleLabels: MutableList<String>,
+        keywordSources: MutableList<String>
+    ) {
+        if (isSensitiveNode(node)) {
+            keywordSources.add("mot de passe")
+            return
+        }
+        val text = node.text?.toString()?.trim().orEmpty()
+        val desc = node.contentDescription?.toString()?.trim().orEmpty()
+        val hint = node.hintText?.toString()?.trim().orEmpty()
+        val resId = node.viewIdResourceName?.substringAfter(":id/").orEmpty()
+        if (text.isNotEmpty()) {
+            visibleLabels.add(text)
+            keywordSources.add(text)
+        }
+        if (desc.isNotEmpty()) {
+            visibleLabels.add(desc)
+            keywordSources.add(desc)
+        }
+        if (hint.isNotEmpty()) {
+            keywordSources.add(hint)
+        }
+        if (resId.isNotEmpty()) {
+            keywordSources.add(resId)
+        }
+    }
+
+    private fun findSmallestNodeAt(root: AccessibilityNodeInfo, x: Int, y: Int): AccessibilityNodeInfo? {
+        var best: AccessibilityNodeInfo? = null
+        var bestArea = Long.MAX_VALUE
+        val rect = Rect()
+
+        fun visit(node: AccessibilityNodeInfo?) {
+            if (node == null || !node.isVisibleToUser) return
+            node.getBoundsInScreen(rect)
+            if (!rect.contains(x, y)) return
+            val area = rect.width().toLong().coerceAtLeast(1L) * rect.height().toLong().coerceAtLeast(1L)
+            if (area <= bestArea) {
+                best = node
+                bestArea = area
+            }
+            for (i in 0 until node.childCount) {
+                visit(node.getChild(i))
+            }
+        }
+
+        visit(root)
+        return best
+    }
+
     companion object {
         @Volatile
         var instance: CodeAccessibilityService? = null
@@ -288,5 +469,98 @@ class CodeAccessibilityService : AccessibilityService() {
             )
             return keywords.any { lower.contains(it) }
         }
+
+        private val SENSITIVE_ACTION_KEYWORDS = listOf(
+            "envoyer", "send",
+            "publier", "post",
+            "supprimer", "delete",
+            "acheter", "buy",
+            "payer", "pay",
+            "confirmer",
+            "commander",
+            "transferer",
+            "appeler",
+            "installer",
+            "desinstaller",
+            "autoriser"
+        )
+
+        private val HIGH_RISK_PACKAGE_HINTS = listOf(
+            // Messageries
+            "whatsapp", "telegram", "messenger", "orca", "signal", "mms", "sms",
+            "messaging", "messages", "gmail", "android.gm", "mail", "outlook", "discord", "snapchat",
+            "viber", "wechat", "naver.line", "slack", "teams",
+            // Banques & paiements
+            "bank", "banque", "paypal", "revolut", "n26", "bourso", "bnp", "creditagricole",
+            "societegenerale", "lcl", "caisseepargne", "labanquepostale", "fortuneo", "hellobank",
+            "wise", "lydia", "paylib", "stripe", "wallet", "wave", "orangemoney", "momo",
+            // Boutiques & achats
+            "amazon", "aliexpress", "shein", "temu", "ebay", "vinted", "leboncoin",
+            "zalando", "fnac", "cdiscount", "darty", "boulanger", "shop", "store",
+            "boutique", "uber", "deliveroo", "carrefour", "auchan", "leclerc", "vending"
+        )
+
+        /** Normalise un texte ou identifiant (camelCase séparé, séparateurs -> espaces, sans accents, minuscules). */
+        internal fun tokenizeForActionCheck(raw: String): String {
+            val splitCamel = raw.replace(Regex("([a-z])([A-Z])"), "$1 $2")
+            val normalized = java.text.Normalizer.normalize(splitCamel, java.text.Normalizer.Form.NFD)
+                .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+                .lowercase(Locale.ROOT)
+            return normalized.replace(Regex("[^a-z0-9]+"), " ").trim()
+        }
+
+        /** Indique si l'application au premier plan est une messagerie, banque ou boutique. */
+        fun isHighRiskAppPackage(packageName: String): Boolean {
+            val normalizedPkg = packageName.lowercase(Locale.ROOT)
+            if (normalizedPkg.isBlank()) return false
+            return HIGH_RISK_PACKAGE_HINTS.any { normalizedPkg.contains(it) }
+        }
+
+        /**
+         * Règle testable de confirmation avant tout tap, long_press ou swipe.
+         * - Demande confirmation si un mot-clé sensible est présent dans le texte/description/id de l'élément, ses enfants ou parents.
+         * - Demande confirmation si l'élément n'a aucun libellé visible et que l'app est une messagerie, banque ou boutique.
+         */
+        fun shouldConfirmGestureAction(
+            packageName: String,
+            visibleTextAndDesc: String,
+            allIdentifiersAndLabels: String
+        ): SensitiveActionCheck {
+            val tokens = tokenizeForActionCheck(allIdentifiersAndLabels)
+            if (tokens.isNotEmpty()) {
+                val wordSet = tokens.split(' ').toSet()
+                val matchedKeyword = SENSITIVE_ACTION_KEYWORDS.firstOrNull { kw ->
+                    kw in wordSet
+                }
+                if (matchedKeyword != null) {
+                    return SensitiveActionCheck(
+                        requiresConfirmation = true,
+                        reasonFr = "Action sensible détectée (« $matchedKeyword »).",
+                        targetSummary = visibleTextAndDesc.trim().take(60).ifBlank { matchedKeyword }
+                    )
+                }
+            }
+
+            if (visibleTextAndDesc.trim().isEmpty() && isHighRiskAppPackage(packageName)) {
+                return SensitiveActionCheck(
+                    requiresConfirmation = true,
+                    reasonFr = "Élément sans libellé dans une application sensible ($packageName).",
+                    targetSummary = "Élément sans libellé"
+                )
+            }
+
+            return SensitiveActionCheck(
+                requiresConfirmation = false,
+                reasonFr = "",
+                targetSummary = visibleTextAndDesc.trim().take(60)
+            )
+        }
     }
 }
+
+data class SensitiveActionCheck(
+    val requiresConfirmation: Boolean,
+    val reasonFr: String,
+    val targetSummary: String
+)
+

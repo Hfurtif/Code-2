@@ -15,6 +15,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
@@ -71,6 +72,14 @@ class GeminiLiveClient(
     private var echoCanceler: AcousticEchoCanceler? = null
     private var noiseSuppressor: NoiseSuppressor? = null
     private var captureJob: Job? = null
+    private var playbackJob: Job? = null
+    private val playbackLock = Any()
+    private var audioQueue: Channel<AudioChunk> = Channel(Channel.UNLIMITED)
+
+    @Volatile
+    private var playbackEpoch: Int = 0
+
+    private data class AudioChunk(val epoch: Int, val bytes: ByteArray)
 
     @Volatile
     private var isMuted: Boolean = false
@@ -319,6 +328,26 @@ class GeminiLiveClient(
             .build()
             .apply { play() }
 
+        playbackJob?.cancel()
+        audioQueue.close()
+        val queue = Channel<AudioChunk>(Channel.UNLIMITED)
+        synchronized(playbackLock) {
+            playbackEpoch++
+            audioQueue = queue
+        }
+        playbackJob = scope.launch {
+            for (chunk in queue) {
+                if (!isActive || !setupComplete) break
+                if (chunk.epoch != playbackEpoch) continue
+                val track = synchronized(playbackLock) { audioTrack } ?: continue
+                if (chunk.epoch != playbackEpoch) continue
+                runCatching {
+                    if (track.playState != AudioTrack.PLAYSTATE_PLAYING) track.play()
+                    track.write(chunk.bytes, 0, chunk.bytes.size, AudioTrack.WRITE_BLOCKING)
+                }
+            }
+        }
+
         // Enregistreur PCM 16 kHz mono avec VOICE_COMMUNICATION (AEC + réduction de bruit)
         val inBufSize = AudioRecord.getMinBufferSize(
             INPUT_SAMPLE_RATE,
@@ -380,25 +409,49 @@ class GeminiLiveClient(
     }
 
     private fun playPcm24k(bytes: ByteArray) {
-        val track = audioTrack ?: return
-        runCatching {
-            if (track.playState != AudioTrack.PLAYSTATE_PLAYING) track.play()
-            track.write(bytes, 0, bytes.size, AudioTrack.WRITE_BLOCKING)
+        if (bytes.isEmpty()) return
+        val epoch = playbackEpoch
+        val queue = audioQueue
+        var offset = 0
+        while (offset < bytes.size) {
+            val end = (offset + PLAYBACK_CHUNK_BYTES).coerceAtMost(bytes.size)
+            val slice = if (offset == 0 && end == bytes.size) bytes else bytes.copyOfRange(offset, end)
+            queue.trySend(AudioChunk(epoch, slice))
+            offset = end
         }
     }
 
     private fun flushPlayback() {
-        val track = audioTrack ?: return
-        runCatching {
-            track.pause()
-            track.flush()
-            track.play()
+        synchronized(playbackLock) {
+            playbackEpoch++
+            while (audioQueue.tryReceive().isSuccess) {
+                // Vide la file d'attente pour qu'aucun ancien morceau ne soit joué.
+            }
+            val track = audioTrack ?: return
+            runCatching {
+                track.pause()
+                track.flush()
+                track.play()
+            }
         }
     }
 
     private fun cleanupAudio() {
         captureJob?.cancel()
         captureJob = null
+        synchronized(playbackLock) {
+            playbackEpoch++
+            while (audioQueue.tryReceive().isSuccess) {
+                // Vide la file restante avant fermeture.
+            }
+            audioQueue.close()
+            runCatching {
+                audioTrack?.pause()
+                audioTrack?.flush()
+            }
+        }
+        playbackJob?.cancel()
+        playbackJob = null
         runCatching { echoCanceler?.release() }
         echoCanceler = null
         runCatching { noiseSuppressor?.release() }
@@ -408,11 +461,13 @@ class GeminiLiveClient(
             audioRecord?.release()
         }
         audioRecord = null
-        runCatching {
-            audioTrack?.stop()
-            audioTrack?.release()
+        synchronized(playbackLock) {
+            runCatching {
+                audioTrack?.stop()
+                audioTrack?.release()
+            }
+            audioTrack = null
         }
-        audioTrack = null
     }
 
     private fun computeRmsNormalized(pcm: ByteArray, length: Int): Float {
@@ -435,5 +490,7 @@ class GeminiLiveClient(
     companion object {
         private const val INPUT_SAMPLE_RATE = 16000
         private const val OUTPUT_SAMPLE_RATE = 24000
+        // ~100 ms de PCM 24 kHz 16 bits mono pour permettre une interruption instantanée
+        private const val PLAYBACK_CHUNK_BYTES = 4800
     }
 }

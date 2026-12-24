@@ -52,6 +52,14 @@ class AgentRunner(private val context: Context) {
                 "Le service d'accessibilité « Contrôle de Code » n'est pas activé."
             )
 
+        if (!android.provider.Settings.canDrawOverlays(context)) {
+            return@withContext AgentRunResult(
+                false,
+                0,
+                "Impossible de démarrer le mode agent : autorisez la superposition (« Afficher par-dessus les autres applications ») dans Réglages > Contrôle du téléphone pour afficher la bulle de confirmation et le bouton STOP."
+            )
+        }
+
         if (apiKey.isBlank()) {
             return@withContext AgentRunResult(false, 0, "Clé API Gemini manquante.")
         }
@@ -100,6 +108,39 @@ class AgentRunner(private val context: Context) {
                     return@withContext AgentRunResult(false, step, reason.ifBlank { "Arrêt demandé par l'agent." })
                 }
 
+                // Vérification obligatoire avant tout tap, long_press ou swipe
+                if (action == "tap" || action == "long_press" || action == "swipe") {
+                    val check = withContext(Dispatchers.Main) {
+                        service.inspectActionTarget(
+                            action = action,
+                            query = decision.optString("text"),
+                            x = decision.optDouble("x", decision.optDouble("x1", -1.0)).toFloat(),
+                            y = decision.optDouble("y", decision.optDouble("y1", -1.0)).toFloat(),
+                            x2 = decision.optDouble("x2", -1.0).toFloat(),
+                            y2 = decision.optDouble("y2", -1.0).toFloat()
+                        )
+                    }
+                    if (check.requiresConfirmation) {
+                        val approved = AgentOverlayService.requestConfirmation(
+                            context = context,
+                            title = "Confirmer « $action » ?",
+                            description = "${check.reasonFr}\nCible : ${check.targetSummary}\n(Annulation auto dans 30 s)",
+                            timeoutMs = AgentOverlayService.CONFIRMATION_TIMEOUT_MS
+                        )
+                        if (cancelled) {
+                            return@withContext AgentRunResult(false, step - 1, "Mode agent arrêté par l'utilisateur.")
+                        }
+                        if (!approved) {
+                            historyLog.add("Étape $step: $action annulé ou expiré (confirmation refusée).")
+                            return@withContext AgentRunResult(
+                                false,
+                                step - 1,
+                                "Action « $action » annulée (confirmation refusée ou délai de 30 s dépassé)."
+                            )
+                        }
+                    }
+                }
+
                 val (ok, detail) = withContext(Dispatchers.Main) {
                     when (action) {
                         "tap" -> service.tapByQuery(
@@ -107,7 +148,17 @@ class AgentRunner(private val context: Context) {
                             decision.optDouble("x", -1.0).toFloat(),
                             decision.optDouble("y", -1.0).toFloat()
                         )
-                        "long_press" -> service.longPressByQuery(decision.optString("text"))
+                        "long_press" -> service.longPressByQuery(
+                            decision.optString("text"),
+                            decision.optDouble("x", -1.0).toFloat(),
+                            decision.optDouble("y", -1.0).toFloat()
+                        )
+                        "swipe" -> service.swipe(
+                            decision.optDouble("x1", -1.0).toFloat(),
+                            decision.optDouble("y1", -1.0).toFloat(),
+                            decision.optDouble("x2", -1.0).toFloat(),
+                            decision.optDouble("y2", -1.0).toFloat()
+                        )
                         "type_text" -> service.typeText(decision.optString("value"), decision.optString("text"))
                         "scroll" -> service.scrollDirection(decision.optString("direction", "down"))
                         "back" -> service.globalNav(AccessibilityService.GLOBAL_ACTION_BACK, "Retour")

@@ -101,6 +101,30 @@ class PhoneToolExecutor(private val context: Context) {
                     )
                 } else null
             }
+            "tap", "long_press", "swipe" -> {
+                val svc = CodeAccessibilityService.instance ?: return null
+                val query = if (toolName == "swipe") "" else args.optString("text")
+                val x = if (toolName == "swipe") args.optDouble("x1", -1.0).toFloat() else args.optDouble("x", -1.0).toFloat()
+                val y = if (toolName == "swipe") args.optDouble("y1", -1.0).toFloat() else args.optDouble("y", -1.0).toFloat()
+                val x2 = if (toolName == "swipe") args.optDouble("x2", -1.0).toFloat() else -1f
+                val y2 = if (toolName == "swipe") args.optDouble("y2", -1.0).toFloat() else -1f
+                val check = svc.inspectActionTarget(toolName, query, x, y, x2, y2)
+                if (!check.requiresConfirmation) null else {
+                    val actionFr = when (toolName) {
+                        "long_press" -> "l'appui long"
+                        "swipe" -> "le balayage"
+                        else -> "l'appui"
+                    }
+                    PendingConfirmation(
+                        id = id,
+                        toolName = toolName,
+                        args = args,
+                        title = "Confirmer $actionFr",
+                        description = "${check.reasonFr}\nCible : ${check.targetSummary}",
+                        confirmLabel = "Confirmer"
+                    )
+                }
+            }
             else -> null
         }
     }
@@ -140,7 +164,11 @@ class PhoneToolExecutor(private val context: Context) {
                     ToolResult("tap", ok, if (ok) "Appui effectué" else "Appui échoué", msg)
                 }
                 "long_press" -> withAccessibility("long_press") {
-                    val (ok, msg) = it.longPressByQuery(args.optString("text"))
+                    val (ok, msg) = it.longPressByQuery(
+                        args.optString("text"),
+                        args.optDouble("x", -1.0).toFloat(),
+                        args.optDouble("y", -1.0).toFloat()
+                    )
                     ToolResult("long_press", ok, if (ok) "Appui long effectué" else "Échec appui long", msg)
                 }
                 "type_text" -> withAccessibility("type_text") {

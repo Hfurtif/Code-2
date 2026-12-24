@@ -1,6 +1,7 @@
 package com.example.ui
 
 import android.app.Application
+import android.provider.Settings
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import androidx.lifecycle.AndroidViewModel
@@ -51,8 +52,10 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.util.Locale
 import java.util.UUID
 
@@ -424,7 +427,9 @@ class CodeViewModel(application: Application) : AndroidViewModel(application) {
 
     fun stopAgent() {
         agentRunner.stop()
+        AgentOverlayService.resolvePendingConfirmation(false)
         AgentOverlayService.stop(getApplication())
+        resolveConfirmation(false)
         _agentStatus.value = AgentUiState()
     }
 
@@ -438,27 +443,58 @@ class CodeViewModel(application: Application) : AndroidViewModel(application) {
         deferred?.complete(approved)
     }
 
+    private suspend fun requestUserConfirmation(
+        confirmation: PendingConfirmation,
+        preferOverlay: Boolean
+    ): Boolean {
+        val app = getApplication<Application>()
+        if (preferOverlay && Settings.canDrawOverlays(app)) {
+            return AgentOverlayService.requestConfirmation(
+                context = app,
+                title = confirmation.title,
+                description = "${confirmation.description}\n(Annulation auto dans 30 s)",
+                timeoutMs = AgentOverlayService.CONFIRMATION_TIMEOUT_MS,
+                stopOnFinish = !_agentStatus.value.isActive
+            )
+        }
+        val deferred = CompletableDeferred<Boolean>()
+        confirmationDeferred?.complete(false)
+        confirmationDeferred = deferred
+        _pendingConfirmation.value = confirmation
+        val approved = withTimeoutOrNull(AgentOverlayService.CONFIRMATION_TIMEOUT_MS) {
+            deferred.await()
+        } ?: false
+        if (confirmationDeferred === deferred) {
+            confirmationDeferred = null
+            _pendingConfirmation.value = null
+        }
+        return approved
+    }
+
     private suspend fun executeToolWithConfirmation(
         convId: String,
         toolName: String,
         args: JSONObject
     ): ToolResult {
-        val confirmation = toolExecutor.checkConfirmationRequired(
-            toolName = toolName,
-            args = args,
-            id = UUID.randomUUID().toString()
-        )
+        val confirmation = withContext(Dispatchers.Main) {
+            toolExecutor.checkConfirmationRequired(
+                toolName = toolName,
+                args = args,
+                id = UUID.randomUUID().toString()
+            )
+        }
         if (confirmation != null) {
-            val deferred = CompletableDeferred<Boolean>()
-            confirmationDeferred = deferred
-            _pendingConfirmation.value = confirmation
-            val approved = deferred.await()
+            val isScreenGesture = toolName == "tap" || toolName == "long_press" || toolName == "swipe"
+            val approved = requestUserConfirmation(
+                confirmation = confirmation,
+                preferOverlay = isScreenGesture || _agentStatus.value.isActive
+            )
             if (!approved) {
                 val cancelled = ToolResult(
                     toolName = toolName,
                     ok = false,
                     summary = "${confirmation.title} annulée",
-                    detail = "L'utilisateur a refusé l'action à l'écran."
+                    detail = "Action refusée par l'utilisateur ou délai de 30 s dépassé."
                 )
                 repo.addMessage(
                     conversationId = convId,
@@ -630,8 +666,68 @@ class CodeViewModel(application: Application) : AndroidViewModel(application) {
                         "Activez « Contrôle de Code » dans Réglages > Contrôle du téléphone.",
                         missingPermission = "accessibility"
                     )
-                val (ok, msg) = svc.takeScreenshotToCache()
-                ToolResult(toolName, ok, if (ok) "Capture enregistrée" else "Capture impossible", msg)
+                val hasSensitive = withContext(Dispatchers.Main) { svc.hasSensitiveFieldOnScreen() }
+                if (hasSensitive) {
+                    return ToolResult(
+                        toolName,
+                        false,
+                        "Capture refusée (champ sensible)",
+                        "Un champ sensible (mot de passe, code PIN, OTP ou carte bancaire) est visible à l'écran. Aucune capture n'a été prise ni envoyée."
+                    )
+                }
+                val question = args.optString("question").trim()
+                    .ifBlank { _lastUserMessage.value.orEmpty() }
+                    .ifBlank { "Décris brièvement et factuellement le contenu utile de cette capture d'écran." }
+                val confirmReq = PendingConfirmation(
+                    id = UUID.randomUUID().toString(),
+                    toolName = toolName,
+                    args = args,
+                    title = "Analyser une capture d'écran ?",
+                    description = "L'image actuelle de l'écran sera réduite, envoyée à Gemini pour répondre à votre demande, puis supprimée immédiatement du téléphone.",
+                    confirmLabel = "Confirmer"
+                )
+                val approved = requestUserConfirmation(confirmReq, preferOverlay = true)
+                if (!approved) {
+                    return ToolResult(
+                        toolName,
+                        false,
+                        "Capture annulée",
+                        "Envoi refusé par l'utilisateur ou délai de 30 s dépassé."
+                    )
+                }
+                val (ok, pathOrError) = svc.takeScreenshotToCache()
+                if (!ok) {
+                    return ToolResult(toolName, false, "Capture impossible", pathOrError)
+                }
+                val captureFile = File(pathOrError)
+                try {
+                    val jpegBytes = withContext(Dispatchers.IO) { captureFile.readBytes() }
+                    val apiKey = apiKeyStore.getGeminiKey().orEmpty()
+                    when (val analysis = geminiClient.analyzeImage(
+                        apiKey = apiKey,
+                        primaryModel = prefs.textModel,
+                        fallbackModel = prefs.fallbackModel,
+                        jpegBytes = jpegBytes,
+                        question = question
+                    )) {
+                        is GeminiResult.Success -> ToolResult(
+                            toolName,
+                            true,
+                            "Capture analysée",
+                            "<screen_data>\n${analysis.data}\n</screen_data>"
+                        )
+                        is GeminiResult.Error -> ToolResult(
+                            toolName,
+                            false,
+                            "Analyse impossible",
+                            analysis.messageFr
+                        )
+                    }
+                } finally {
+                    withContext(Dispatchers.IO) {
+                        runCatching { if (captureFile.exists()) captureFile.delete() }
+                    }
+                }
             }
             "wait_for" -> {
                 val svc = CodeAccessibilityService.instance
