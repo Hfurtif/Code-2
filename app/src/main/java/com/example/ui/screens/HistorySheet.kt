@@ -88,7 +88,7 @@ fun HistorySheet(
                         onNewConversation()
                         onDismiss()
                     },
-                    shape = RoundedCornerShape(20.dp),
+                    shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
                     modifier = Modifier.testTag("history_new_button")
                 ) {
@@ -107,7 +107,7 @@ fun HistorySheet(
                     placeholder = { Text("Rechercher une conversation…", color = colors.textSecondary) },
                     leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, tint = colors.textSecondary) },
                     singleLine = true,
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(14.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = colors.accent,
                         unfocusedBorderColor = colors.border,
@@ -156,8 +156,8 @@ fun HistorySheet(
                                     )
                                     Spacer(modifier = Modifier.height(4.dp))
                                     Text(
-                                        text = dateFormat.format(Date(conv.updatedAt)),
-                                        style = MaterialTheme.typography.bodySmall,
+                                        text = dateFormat.format(Date(conv.updatedAt)).uppercase(),
+                                        style = MaterialTheme.typography.labelSmall,
                                         color = colors.textSecondary
                                     )
                                 }

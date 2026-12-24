@@ -49,7 +49,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.local.UserPreferences
 import com.example.ui.components.CodeCard
 import com.example.ui.components.CodeSubTopBar
-import com.example.ui.components.MiniParticleSphere
+import com.example.ui.components.MiniNoyau
 import com.example.ui.theme.AccentPresets
 import com.example.ui.theme.CodeTheme
 import com.example.ui.theme.LinBackground
@@ -116,8 +116,8 @@ fun AppearanceScreen(
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 ThemePreviewCard(
-                    title = "Nuit",
-                    subtitle = "Sombre, presque noir et calme.",
+                    title = "Sombre",
+                    subtitle = "Émeraude profond et calme.",
                     mode = ThemeMode.NUIT,
                     selected = preferences.themeMode == ThemeMode.NUIT,
                     accent = colors.accent,
@@ -125,8 +125,8 @@ fun AppearanceScreen(
                     modifier = Modifier.weight(1f)
                 )
                 ThemePreviewCard(
-                    title = "Lin",
-                    subtitle = "Clair, parchemin et argile.",
+                    title = "Clair",
+                    subtitle = "Menthe pâle et net.",
                     mode = ThemeMode.LIN,
                     selected = preferences.themeMode == ThemeMode.LIN,
                     accent = colors.accent,
@@ -134,8 +134,8 @@ fun AppearanceScreen(
                     modifier = Modifier.weight(1f)
                 )
                 ThemePreviewCard(
-                    title = "Automatique",
-                    subtitle = "Suit votre téléphone.",
+                    title = "Auto",
+                    subtitle = "Suit le téléphone.",
                     mode = ThemeMode.AUTO,
                     selected = preferences.themeMode == ThemeMode.AUTO,
                     accent = colors.accent,
@@ -152,9 +152,9 @@ fun AppearanceScreen(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    MiniParticleSphere(
+                    MiniNoyau(
                         accentColor = colors.accent,
-                        modifier = Modifier.size(92.dp)
+                        modifier = Modifier.size(84.dp)
                     )
                     Spacer(modifier = Modifier.width(16.dp))
                     Column(modifier = Modifier.weight(1f)) {
@@ -305,16 +305,16 @@ private fun ThemePreviewCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(78.dp)
-                .clip(RoundedCornerShape(18.dp))
+                .clip(RoundedCornerShape(14.dp))
                 .border(
-                    width = if (selected) 2.dp else 1.dp,
-                    color = if (selected) colors.textPrimary else colors.border,
-                    shape = RoundedCornerShape(18.dp)
+                    width = if (selected) 2.dp else 0.dp,
+                    color = if (selected) colors.accent else Color.Transparent,
+                    shape = RoundedCornerShape(14.dp)
                 )
         ) {
             when (mode) {
-                ThemeMode.NUIT -> MiniScreenMock(NuitBackground, NuitSurface, Color(0xFFF2EFE8), accent)
-                ThemeMode.LIN -> MiniScreenMock(LinBackground, LinSurface, Color(0xFF2A2118), accent)
+                ThemeMode.NUIT -> MiniScreenMock(NuitBackground, NuitSurface, Color(0xFFEAF5F0), accent)
+                ThemeMode.LIN -> MiniScreenMock(LinBackground, LinSurface, Color(0xFF0C1F19), accent)
                 ThemeMode.AUTO -> {
                     Row(modifier = Modifier.fillMaxSize()) {
                         Box(modifier = Modifier.weight(1f).fillMaxSize().background(NuitBackground))
@@ -332,8 +332,8 @@ private fun ThemePreviewCard(
                             modifier = Modifier.padding(8.dp),
                             verticalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            Box(Modifier.fillMaxWidth(0.75f).height(4.dp).clip(CircleShape).background(Color(0xFF8A8890)))
-                            Box(Modifier.fillMaxWidth(0.45f).height(4.dp).clip(CircleShape).background(Color(0xFF8A8890).copy(alpha = 0.6f)))
+                            Box(Modifier.fillMaxWidth(0.75f).height(4.dp).clip(CircleShape).background(Color(0xFF8CA69D)))
+                            Box(Modifier.fillMaxWidth(0.45f).height(4.dp).clip(CircleShape).background(Color(0xFF8CA69D).copy(alpha = 0.6f)))
                             Box(Modifier.width(18.dp).height(6.dp).clip(CircleShape).background(accent))
                         }
                     }

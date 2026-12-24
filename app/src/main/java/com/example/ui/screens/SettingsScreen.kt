@@ -3,10 +3,13 @@ package com.example.ui.screens
 import android.content.Intent
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,6 +28,8 @@ import androidx.compose.material.icons.outlined.AccessibilityNew
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Lock
@@ -59,6 +64,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.AppLanguage
@@ -73,7 +79,7 @@ import com.example.ui.components.CodeCard
 import com.example.ui.components.CodeSectionGroup
 import com.example.ui.components.CodeSettingsRow
 import com.example.ui.components.CodeSubTopBar
-import com.example.ui.components.MiniParticleSphere
+import com.example.ui.components.MiniNoyau
 import com.example.ui.theme.CodeTheme
 import com.example.ui.theme.ThemeMode
 
@@ -182,6 +188,54 @@ fun SettingsFlowScreen(
 }
 
 @Composable
+private fun CollapsibleSettingsSection(
+    title: String,
+    initiallyExpanded: Boolean = true,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val colors = CodeTheme.colors
+    var expanded by remember { mutableStateOf(initiallyExpanded) }
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = colors.surface,
+        shadowElevation = if (colors.isDark) 0.dp else 1.dp
+    ) {
+        Column {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(role = Role.Button) { expanded = !expanded }
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = title.uppercase(),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.accent
+                )
+                Icon(
+                    imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                    contentDescription = if (expanded) "Replier $title" else "Déplier $title",
+                    tint = colors.textSecondary,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            AnimatedVisibility(visible = expanded) {
+                Column {
+                    HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        color = colors.border.copy(alpha = 0.5f)
+                    )
+                    content()
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun SettingsRootScreen(
     preferences: UserPreferences,
     activeAssistant: AssistantEntity?,
@@ -209,10 +263,10 @@ private fun SettingsRootScreen(
                 .widthIn(max = 580.dp)
                 .align(Alignment.CenterHorizontally)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(22.dp)
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            CodeSectionGroup(title = "Votre Code") {
+            CollapsibleSettingsSection(title = "Votre Code", initiallyExpanded = true) {
                 CodeSettingsRow(
                     icon = Icons.Outlined.Person,
                     label = "Vous",
@@ -230,13 +284,13 @@ private fun SettingsRootScreen(
                 )
             }
 
-            CodeSectionGroup(title = "Application") {
+            CollapsibleSettingsSection(title = "Application", initiallyExpanded = true) {
                 CodeSettingsRow(
                     icon = Icons.Outlined.Palette,
                     label = "Apparence",
                     value = when (preferences.themeMode) {
-                        ThemeMode.NUIT -> "Nuit"
-                        ThemeMode.LIN -> "Lin"
+                        ThemeMode.NUIT -> "Sombre"
+                        ThemeMode.LIN -> "Clair"
                         ThemeMode.AUTO -> "Auto"
                     },
                     onClick = { onNavigate(SettingsRoute.Appearance) },
@@ -265,7 +319,7 @@ private fun SettingsRootScreen(
                 )
             }
 
-            CodeSectionGroup(title = "Système") {
+            CollapsibleSettingsSection(title = "Système", initiallyExpanded = false) {
                 CodeSettingsRow(
                     icon = Icons.Outlined.AccessibilityNew,
                     label = "Contrôle du téléphone",
@@ -285,7 +339,7 @@ private fun SettingsRootScreen(
                 )
             }
 
-            CodeSectionGroup(title = "Avancé") {
+            CollapsibleSettingsSection(title = "Avancé", initiallyExpanded = false) {
                 CodeSettingsRow(
                     icon = Icons.Outlined.Key,
                     label = "Clé",
@@ -303,7 +357,7 @@ private fun SettingsRootScreen(
                 )
             }
 
-            CodeSectionGroup(title = "À propos") {
+            CollapsibleSettingsSection(title = "À propos", initiallyExpanded = false) {
                 CodeSettingsRow(
                     icon = Icons.Outlined.Lock,
                     label = "Confidentialité",
@@ -329,6 +383,7 @@ private fun SettingsRootScreen(
         AlertDialog(
             onDismissRequest = { showNameDialog = false },
             containerColor = colors.surface,
+            shape = RoundedCornerShape(14.dp),
             title = { Text("Votre prénom", color = colors.textPrimary) },
             text = {
                 OutlinedTextField(
@@ -336,7 +391,7 @@ private fun SettingsRootScreen(
                     onValueChange = { draft = it },
                     singleLine = true,
                     placeholder = { Text("Comment vous appeler ?", color = colors.textSecondary) },
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(14.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = colors.accent,
                         unfocusedBorderColor = colors.border,
@@ -352,6 +407,7 @@ private fun SettingsRootScreen(
                         onSaveName(draft)
                         showNameDialog = false
                     },
+                    shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent)
                 ) { Text("Enregistrer") }
             },
@@ -388,7 +444,7 @@ private fun AssistantsScreen(
                 .widthIn(max = 580.dp)
                 .align(Alignment.CenterHorizontally)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 10.dp),
+                .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
@@ -396,22 +452,20 @@ private fun AssistantsScreen(
                 style = MaterialTheme.typography.bodyMedium,
                 color = colors.textSecondary
             )
-            Spacer(modifier = Modifier.height(4.dp))
 
             assistants.forEach { assistant ->
                 val isActive = assistant.id == activeId
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(24.dp),
-                    color = colors.surface,
-                    border = BorderStroke(if (isActive) 1.5.dp else 1.dp, if (isActive) colors.accent else colors.border),
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (isActive) colors.surfaceElevated else colors.surface,
                     onClick = { onSelect(assistant.id) }
                 ) {
                     Row(
                         modifier = Modifier.padding(16.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        MiniParticleSphere(modifier = Modifier.size(48.dp))
+                        MiniNoyau(modifier = Modifier.size(44.dp))
                         Spacer(modifier = Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(assistant.name, style = MaterialTheme.typography.titleLarge, color = colors.textPrimary)
@@ -426,9 +480,8 @@ private fun AssistantsScreen(
                         }
                         if (isActive) {
                             Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = colors.background,
-                                border = BorderStroke(1.dp, colors.accent)
+                                shape = RoundedCornerShape(10.dp),
+                                color = colors.accent.copy(alpha = 0.16f)
                             ) {
                                 Text(
                                     text = "ACTIF",
@@ -448,18 +501,17 @@ private fun AssistantsScreen(
 
             OutlinedButton(
                 onClick = { showCreate = true },
-                shape = RoundedCornerShape(22.dp),
+                shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(54.dp)
+                    .height(52.dp)
                     .testTag("assistants_add_button")
             ) {
-                Icon(Icons.Outlined.Add, contentDescription = null, tint = colors.textPrimary)
+                Icon(Icons.Outlined.Add, contentDescription = null, tint = colors.accent)
                 Spacer(modifier = Modifier.width(8.dp))
                 Text("Nouvel assistant", color = colors.textPrimary)
             }
 
-            Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = "Ils partagent tous la même mémoire locale. Ce qui change, c'est leur comportement et leur voix.",
                 style = MaterialTheme.typography.bodySmall,
@@ -478,6 +530,7 @@ private fun AssistantsScreen(
         AlertDialog(
             onDismissRequest = { showCreate = false },
             containerColor = colors.surface,
+            shape = RoundedCornerShape(14.dp),
             title = { Text("Nouvel assistant", color = colors.textPrimary) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -486,6 +539,7 @@ private fun AssistantsScreen(
                         onValueChange = { name = it },
                         label = { Text("Nom") },
                         singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
@@ -493,6 +547,7 @@ private fun AssistantsScreen(
                         onValueChange = { tone = it },
                         label = { Text("Ton (ex: Direct, Pédagogue)") },
                         singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
@@ -500,12 +555,14 @@ private fun AssistantsScreen(
                         onValueChange = { personality = it },
                         label = { Text("Personnalité / instructions") },
                         maxLines = 3,
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth()
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf("Français", "English").forEach { lang ->
                             OutlinedButton(
                                 onClick = { language = lang },
+                                shape = RoundedCornerShape(14.dp),
                                 border = BorderStroke(1.dp, if (language == lang) colors.accent else colors.border)
                             ) {
                                 Text(lang, color = if (language == lang) colors.accent else colors.textSecondary)
@@ -516,6 +573,7 @@ private fun AssistantsScreen(
                         listOf("Puck", "Aoede", "Charon").forEach { v ->
                             OutlinedButton(
                                 onClick = { voice = v },
+                                shape = RoundedCornerShape(14.dp),
                                 border = BorderStroke(1.dp, if (voice == v) colors.accent else colors.border)
                             ) {
                                 Text(v, color = if (voice == v) colors.accent else colors.textSecondary)
@@ -531,6 +589,7 @@ private fun AssistantsScreen(
                         showCreate = false
                     },
                     enabled = name.isNotBlank(),
+                    shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent)
                 ) { Text("Créer") }
             },
@@ -564,14 +623,14 @@ private fun SoundScreen(
                 .fillMaxWidth()
                 .widthIn(max = 580.dp)
                 .align(Alignment.CenterHorizontally)
-                .padding(horizontal = 20.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             CodeSectionGroup {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
@@ -590,11 +649,11 @@ private fun SoundScreen(
                         colors = SwitchDefaults.colors(checkedTrackColor = colors.accent)
                     )
                 }
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = colors.border)
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = colors.border.copy(alpha = 0.5f))
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
@@ -656,16 +715,15 @@ private fun MicrophoneScreen(
                 .fillMaxWidth()
                 .widthIn(max = 580.dp)
                 .align(Alignment.CenterHorizontally)
-                .padding(horizontal = 20.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 MicMode.entries.forEach { mode ->
                     val selected = mode == micMode
                     Surface(
-                        shape = RoundedCornerShape(24.dp),
+                        shape = RoundedCornerShape(14.dp),
                         color = if (selected) colors.accent else colors.surface,
-                        border = BorderStroke(1.dp, if (selected) colors.accent else colors.border),
                         onClick = { onSelect(mode) },
                         modifier = Modifier.testTag("mic_mode_${mode.id}")
                     ) {
@@ -673,7 +731,7 @@ private fun MicrophoneScreen(
                             text = mode.label,
                             style = MaterialTheme.typography.labelLarge,
                             color = if (selected) colors.onAccent else colors.textPrimary,
-                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp)
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
                         )
                     }
                 }
@@ -707,8 +765,8 @@ private fun LanguageScreen(
                 .fillMaxWidth()
                 .widthIn(max = 580.dp)
                 .align(Alignment.CenterHorizontally)
-                .padding(horizontal = 20.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
                 text = "La langue principale de l'interface. La langue de réponse de chaque assistant se règle dans Assistants.",
@@ -718,9 +776,8 @@ private fun LanguageScreen(
             AppLanguage.entries.forEach { lang ->
                 val isSelected = lang == selected
                 Surface(
-                    shape = RoundedCornerShape(22.dp),
+                    shape = RoundedCornerShape(14.dp),
                     color = if (isSelected) colors.surfaceElevated else colors.surface,
-                    border = BorderStroke(if (isSelected) 1.5.dp else 1.dp, if (isSelected) colors.accent else colors.border),
                     onClick = { onSelect(lang) },
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -728,7 +785,7 @@ private fun LanguageScreen(
                         text = lang.label,
                         style = MaterialTheme.typography.titleMedium,
                         color = if (isSelected) colors.accent else colors.textPrimary,
-                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp)
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp)
                     )
                 }
             }
@@ -762,8 +819,8 @@ private fun AdvancedModelsScreen(
                 .widthIn(max = 580.dp)
                 .align(Alignment.CenterHorizontally)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
                 text = "Modifiez les noms de modèles si Google met à jour son catalogue. En cas d'indisponibilité ou de quota dépassé, Code bascule automatiquement sur le modèle de repli.",
@@ -775,7 +832,7 @@ private fun AdvancedModelsScreen(
                 onValueChange = { textModel = it; saved = false },
                 label = { Text("Modèle texte principal") },
                 singleLine = true,
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth()
             )
             OutlinedTextField(
@@ -783,7 +840,7 @@ private fun AdvancedModelsScreen(
                 onValueChange = { fallbackModel = it; saved = false },
                 label = { Text("Modèle texte de repli") },
                 singleLine = true,
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth()
             )
             OutlinedTextField(
@@ -791,17 +848,17 @@ private fun AdvancedModelsScreen(
                 onValueChange = { liveModel = it; saved = false },
                 label = { Text("Modèle vocal Gemini Live") },
                 singleLine = true,
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth()
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
                     onClick = {
                         onSave(textModel, fallbackModel, liveModel)
                         saved = true
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.weight(1f)
                 ) { Text("Enregistrer") }
 
@@ -813,7 +870,7 @@ private fun AdvancedModelsScreen(
                         onSave(textModel, fallbackModel, liveModel)
                         saved = true
                     },
-                    shape = RoundedCornerShape(18.dp)
+                    shape = RoundedCornerShape(14.dp)
                 ) { Text("Défaut", color = colors.textPrimary) }
             }
             if (saved) {
@@ -839,8 +896,8 @@ private fun PrivacyScreen(onBack: () -> Unit) {
                 .fillMaxWidth()
                 .widthIn(max = 580.dp)
                 .align(Alignment.CenterHorizontally)
-                .padding(horizontal = 20.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             CodeCard {
                 Text("Ce qui reste sur votre téléphone", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)

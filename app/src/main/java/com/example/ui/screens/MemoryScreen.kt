@@ -3,7 +3,6 @@ package com.example.ui.screens
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -19,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -31,7 +31,6 @@ import androidx.compose.material.icons.outlined.Upload
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -49,15 +48,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.db.CodeRepository
 import com.example.data.local.db.MemoryEntity
 import com.example.ui.components.CodeCard
-import com.example.ui.components.CodeSectionGroup
 import com.example.ui.theme.CodeTheme
-import com.example.ui.theme.StatusError
 import kotlinx.coroutines.launch
 
 @Composable
@@ -76,6 +75,7 @@ fun MemoryScreen(
     val scope = rememberCoroutineScope()
 
     var query by remember { mutableStateOf("") }
+    var selectedCategory by remember { mutableStateOf<String?>(null) }
     var editingMemory by remember { mutableStateOf<MemoryEntity?>(null) }
     var showAddDialog by remember { mutableStateOf(false) }
     var showClearConfirm by remember { mutableStateOf(false) }
@@ -95,24 +95,20 @@ fun MemoryScreen(
         }
     }
 
-    val filtered = remember(memories, query) {
+    val filtered = remember(memories, query, selectedCategory) {
         val q = query.trim()
-        if (q.isBlank()) memories
-        else memories.filter {
-            it.content.contains(q, ignoreCase = true) || it.category.contains(q, ignoreCase = true)
+        memories.filter { mem ->
+            val catOk = selectedCategory == null || mem.category.equals(selectedCategory, ignoreCase = true)
+            val queryOk = q.isBlank() || mem.content.contains(q, ignoreCase = true) || mem.category.contains(q, ignoreCase = true)
+            catOk && queryOk
         }
     }
-    val grouped = remember(filtered) {
-        CodeRepository.VALID_CATEGORIES.mapNotNull { cat ->
-            val items = filtered.filter { it.category.equals(cat, ignoreCase = true) }
-            if (items.isEmpty()) null else cat to items
-        }
-    }
+    val rows = remember(filtered) { filtered.chunked(2) }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         // Recherche
@@ -120,15 +116,15 @@ fun MemoryScreen(
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = { Text("Rechercher dans la mémoire…", color = colors.textSecondary) },
+                placeholder = { Text("Rechercher un souvenir…", color = colors.textSecondary) },
                 leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, tint = colors.textSecondary) },
                 singleLine = true,
-                shape = RoundedCornerShape(22.dp),
+                shape = RoundedCornerShape(14.dp),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedContainerColor = colors.surface,
                     unfocusedContainerColor = colors.surface,
                     focusedBorderColor = colors.accent,
-                    unfocusedBorderColor = colors.border,
+                    unfocusedBorderColor = Color.Transparent,
                     focusedTextColor = colors.textPrimary,
                     unfocusedTextColor = colors.textPrimary
                 ),
@@ -137,6 +133,30 @@ fun MemoryScreen(
                     .widthIn(max = 600.dp)
                     .testTag("memory_search_input")
             )
+        }
+
+        // Filtres par catégorie
+        item(key = "category_filters") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 600.dp)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                CategoryFilterChip(
+                    label = "Toutes",
+                    selected = selectedCategory == null,
+                    onClick = { selectedCategory = null }
+                )
+                CodeRepository.VALID_CATEGORIES.forEach { cat ->
+                    CategoryFilterChip(
+                        label = cat,
+                        selected = selectedCategory == cat,
+                        onClick = { selectedCategory = if (selectedCategory == cat) null else cat }
+                    )
+                }
+            }
         }
 
         // Actions rapides (Ajouter / Exporter / Importer / Tout effacer)
@@ -150,7 +170,7 @@ fun MemoryScreen(
             ) {
                 Button(
                     onClick = { showAddDialog = true },
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
                     modifier = Modifier.testTag("memory_add_button")
                 ) {
@@ -168,7 +188,7 @@ fun MemoryScreen(
                         }
                         context.startActivity(Intent.createChooser(sendIntent, "Exporter la mémoire"))
                     },
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(14.dp),
                     enabled = memories.isNotEmpty()
                 ) {
                     Icon(Icons.Outlined.Upload, contentDescription = null, modifier = Modifier.size(16.dp), tint = colors.textPrimary)
@@ -177,21 +197,26 @@ fun MemoryScreen(
                 }
                 OutlinedButton(
                     onClick = { importLauncher.launch(arrayOf("application/json", "text/plain")) },
-                    shape = RoundedCornerShape(18.dp)
+                    shape = RoundedCornerShape(14.dp)
                 ) {
                     Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(16.dp), tint = colors.textPrimary)
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Importer", color = colors.textPrimary)
                 }
                 if (memories.isNotEmpty()) {
-                    OutlinedButton(
-                        onClick = { showClearConfirm = true },
-                        shape = RoundedCornerShape(18.dp),
-                        border = BorderStroke(1.dp, StatusError.copy(alpha = 0.5f))
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = colors.alertCoral.copy(alpha = 0.14f),
+                        onClick = { showClearConfirm = true }
                     ) {
-                        Icon(Icons.Outlined.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp), tint = StatusError)
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Tout effacer", color = StatusError)
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Outlined.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp), tint = colors.alertCoral)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Tout effacer", style = MaterialTheme.typography.labelLarge, color = colors.alertCoral)
+                        }
                     }
                 }
             }
@@ -200,9 +225,8 @@ fun MemoryScreen(
         if (!feedbackBanner.isNullOrBlank()) {
             item(key = "feedback") {
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(14.dp),
                     color = colors.surface,
-                    border = BorderStroke(1.dp, colors.accent.copy(alpha = 0.4f)),
                     onClick = { feedbackBanner = null },
                     modifier = Modifier
                         .fillMaxWidth()
@@ -211,73 +235,60 @@ fun MemoryScreen(
                     Text(
                         text = feedbackBanner.orEmpty(),
                         style = MaterialTheme.typography.bodySmall,
-                        color = colors.textPrimary,
+                        color = colors.accent,
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                     )
                 }
             }
         }
 
-        if (grouped.isEmpty()) {
+        if (rows.isEmpty()) {
             item(key = "empty") {
                 CodeCard(modifier = Modifier.widthIn(max = 600.dp)) {
                     Text(
-                        text = if (query.isBlank()) "Votre mémoire est vide" else "Aucun souvenir trouvé",
+                        text = if (query.isBlank() && selectedCategory == null) "Aucun souvenir enregistré" else "Aucun souvenir trouvé",
                         style = MaterialTheme.typography.titleMedium,
                         color = colors.textPrimary
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "Dites à Code ce que vous voulez qu'il retienne sur vous, ou ajoutez un souvenir manuellement. Tout reste chiffré/local sur votre téléphone.",
+                        text = "Dites à Code ce qu'il doit retenir sur vous, ou ajoutez un souvenir manuellement. Tout reste local.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = colors.textSecondary
                     )
                 }
             }
         } else {
-            grouped.forEach { (category, items) ->
-                item(key = "cat_$category") {
-                    CodeSectionGroup(
-                        title = category,
-                        modifier = Modifier.widthIn(max = 600.dp)
-                    ) {
-                        items.forEachIndexed { idx, memory ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { editingMemory = memory }
-                                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = memory.content,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = colors.textPrimary,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                IconButton(onClick = { editingMemory = memory }) {
-                                    Icon(Icons.Outlined.Edit, contentDescription = "Modifier", tint = colors.textSecondary, modifier = Modifier.size(18.dp))
-                                }
-                                IconButton(onClick = { onDeleteMemory(memory.id) }) {
-                                    Icon(Icons.Outlined.DeleteOutline, contentDescription = "Supprimer", tint = colors.textSecondary, modifier = Modifier.size(18.dp))
-                                }
-                            }
-                            if (idx < items.lastIndex) {
-                                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = colors.border)
-                            }
-                        }
+            // Grille de 2 colonnes
+            items(rows, key = { pair -> "row_${pair.joinToString("_") { it.id.toString() }}" }) { pair ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 600.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    pair.forEach { memory ->
+                        MemoryGridCard(
+                            memory = memory,
+                            onEdit = { editingMemory = memory },
+                            onDelete = { onDeleteMemory(memory.id) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    if (pair.size == 1) {
+                        Spacer(modifier = Modifier.weight(1f))
                     }
                 }
             }
         }
 
-        item(key = "spacer") { Spacer(modifier = Modifier.height(12.dp)) }
+        item(key = "spacer") { Spacer(modifier = Modifier.height(16.dp)) }
     }
 
     if (showAddDialog) {
         MemoryEditorDialog(
             title = "Nouveau souvenir",
-            initialCategory = "Moi",
+            initialCategory = selectedCategory ?: "Moi",
             initialContent = "",
             onDismiss = { showAddDialog = false },
             onSave = { cat, content ->
@@ -304,7 +315,8 @@ fun MemoryScreen(
         AlertDialog(
             onDismissRequest = { showClearConfirm = false },
             containerColor = colors.surface,
-            title = { Text("Effacer toute la mémoire ?", color = colors.textPrimary) },
+            shape = RoundedCornerShape(14.dp),
+            title = { Text("Effacer tous les souvenirs ?", color = colors.textPrimary) },
             text = {
                 Text(
                     "Tous les souvenirs enregistrés localement seront définitivement supprimés.",
@@ -317,13 +329,93 @@ fun MemoryScreen(
                         onClearAll()
                         showClearConfirm = false
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = StatusError, contentColor = androidx.compose.ui.graphics.Color.White)
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.alertCoral, contentColor = Color(0xFF07110F))
                 ) { Text("Tout effacer") }
             },
             dismissButton = {
                 TextButton(onClick = { showClearConfirm = false }) { Text("Annuler", color = colors.textSecondary) }
             }
         )
+    }
+}
+
+@Composable
+private fun CategoryFilterChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val colors = CodeTheme.colors
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = if (selected) colors.accent else colors.surface,
+        onClick = onClick
+    ) {
+        Text(
+            text = label.uppercase(),
+            style = MaterialTheme.typography.labelSmall,
+            color = if (selected) colors.onAccent else colors.textSecondary,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+        )
+    }
+}
+
+@Composable
+private fun MemoryGridCard(
+    memory: MemoryEntity,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = CodeTheme.colors
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = colors.surface,
+        shadowElevation = if (colors.isDark) 0.dp else 1.dp,
+        modifier = modifier.clickable(onClick = onEdit)
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Text(
+                text = memory.category.uppercase(),
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.accent,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = memory.content,
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.textPrimary,
+                minLines = 2,
+                maxLines = 4,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onEdit) {
+                    Icon(
+                        imageVector = Icons.Outlined.Edit,
+                        contentDescription = "Modifier",
+                        tint = colors.textSecondary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+                IconButton(onClick = onDelete) {
+                    Icon(
+                        imageVector = Icons.Outlined.DeleteOutline,
+                        contentDescription = "Supprimer",
+                        tint = colors.textSecondary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -342,6 +434,7 @@ private fun MemoryEditorDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = colors.surface,
+        shape = RoundedCornerShape(14.dp),
         title = { Text(title, color = colors.textPrimary) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -354,14 +447,13 @@ private fun MemoryEditorDialog(
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = if (selected) colors.accent else colors.surfaceElevated,
-                            border = BorderStroke(1.dp, if (selected) colors.accent else colors.border),
                             onClick = { category = cat }
                         ) {
                             Text(
                                 text = cat,
                                 style = MaterialTheme.typography.labelMedium,
                                 color = if (selected) colors.onAccent else colors.textPrimary,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
                             )
                         }
                     }
@@ -371,7 +463,7 @@ private fun MemoryEditorDialog(
                     onValueChange = { content = it },
                     label = { Text("Ce que Code doit retenir") },
                     maxLines = 4,
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
             }
@@ -380,6 +472,7 @@ private fun MemoryEditorDialog(
             Button(
                 onClick = { onSave(category, content) },
                 enabled = content.isNotBlank(),
+                shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent)
             ) { Text("Enregistrer") }
         },

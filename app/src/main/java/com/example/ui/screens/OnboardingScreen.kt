@@ -63,7 +63,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.local.MicMode
 import com.example.ui.KeyTestState
 import com.example.ui.components.CodeCard
-import com.example.ui.components.MiniParticleSphere
+import com.example.ui.components.MiniNoyau
 import com.example.ui.theme.CodeTheme
 import com.example.ui.theme.StatusError
 import com.example.ui.theme.StatusSuccess
@@ -121,7 +121,7 @@ fun OnboardingScreen(
                 }
             }
 
-            MiniParticleSphere(modifier = Modifier.size(92.dp))
+            MiniNoyau(modifier = Modifier.size(92.dp))
             Spacer(modifier = Modifier.height(20.dp))
 
             AnimatedContent(targetState = step, label = "onboarding_step") { current ->
@@ -151,7 +151,7 @@ fun OnboardingScreen(
                                 label = { Text("Votre prénom") },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
-                                shape = RoundedCornerShape(18.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 colors = OutlinedTextFieldDefaults.colors(
                                     focusedBorderColor = colors.accent,
                                     unfocusedBorderColor = colors.border,
@@ -196,7 +196,7 @@ fun OnboardingScreen(
                                         )
                                     }
                                 },
-                                shape = RoundedCornerShape(18.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 colors = OutlinedTextFieldDefaults.colors(
                                     focusedBorderColor = colors.accent,
                                     unfocusedBorderColor = colors.border,
@@ -366,7 +366,7 @@ fun OnboardingScreen(
                         else -> onFinish()
                     }
                 },
-                shape = RoundedCornerShape(24.dp),
+                shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = colors.accent,
                     contentColor = colors.onAccent
@@ -411,9 +411,9 @@ private fun MicOptionCard(
     val colors = CodeTheme.colors
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(14.dp),
         color = if (selected) colors.surfaceElevated else colors.surface,
-        border = BorderStroke(if (selected) 1.5.dp else 1.dp, if (selected) colors.accent else colors.border),
+        border = if (selected) BorderStroke(1.5.dp, colors.accent) else null,
         onClick = onClick
     ) {
         Row(

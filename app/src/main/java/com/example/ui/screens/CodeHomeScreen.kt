@@ -8,12 +8,13 @@ import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -38,17 +39,24 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.outlined.AddComment
+import androidx.compose.material.icons.outlined.Apps
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.BookmarkAdd
+import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.CallEnd
 import androidx.compose.material.icons.outlined.Cancel
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Key
-import androidx.compose.material.icons.outlined.Keyboard
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.MicOff
+import androidx.compose.material.icons.outlined.Newspaper
 import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -61,7 +69,6 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -71,6 +78,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -78,6 +86,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.MicMode
 import com.example.data.local.db.MessageEntity
@@ -85,21 +94,28 @@ import com.example.data.network.WebSource
 import com.example.ui.AgentUiState
 import com.example.ui.VoiceUiState
 import com.example.ui.components.CodeCard
-import com.example.ui.components.MiniParticleSphere
-import com.example.ui.components.ParticleSphere
+import com.example.ui.components.MiniNoyau
+import com.example.ui.components.NoyauCore
 import com.example.ui.components.SphereState
 import com.example.ui.components.StatusDot
+import com.example.ui.theme.CodeMonoClockStyle
 import com.example.ui.theme.CodeTheme
-import com.example.ui.theme.StatusError
-import com.example.ui.theme.StatusSuccess
+import com.example.ui.theme.JetBrainsMonoFontFamily
 import kotlinx.coroutines.delay
 import java.time.LocalTime
+import java.time.format.DateTimeFormatter
 
-private val HomeSuggestions = listOf(
-    "Dites : ouvre WhatsApp",
-    "Demandez le niveau de batterie",
-    "Allumez la lampe torche",
-    "Mettez un minuteur de 5 minutes"
+private data class HomeShortcut(
+    val id: String,
+    val label: String,
+    val icon: ImageVector
+)
+
+private val QuickShortcuts = listOf(
+    HomeShortcut("news", "Mes actus", Icons.Outlined.Newspaper),
+    HomeShortcut("today", "Ma journée", Icons.Outlined.CalendarToday),
+    HomeShortcut("open_app", "Ouvrir une appli", Icons.Outlined.Apps),
+    HomeShortcut("remember", "Retiens ça", Icons.Outlined.BookmarkAdd)
 )
 
 @Composable
@@ -125,37 +141,35 @@ fun CodeHomeScreen(
     onRetryLast: () -> Unit,
     onNewConversation: () -> Unit,
     onOpenKeySettings: () -> Unit,
+    onHistoryClick: () -> Unit = {},
+    onSettingsClick: () -> Unit = {},
+    onOpenAssistantMenu: () -> Unit = {},
+    onNavigateToday: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val colors = CodeTheme.colors
     val context = LocalContext.current
-    var composerExpanded by remember(autoExpandComposer) { mutableStateOf(autoExpandComposer) }
     var draft by remember { mutableStateOf("") }
-    var suggestionIdx by remember { mutableIntStateOf(0) }
+    var currentTimeText by remember {
+        mutableStateOf(LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm")))
+    }
     val focusRequester = remember { FocusRequester() }
     val listState = rememberLazyListState()
 
-    val greeting = remember(userName) {
-        val hour = LocalTime.now().hour
-        val base = when {
-            hour < 12 -> "Bonjour"
-            hour < 18 -> "Bon après-midi"
-            else -> "Bonsoir"
-        }
-        val cleanName = userName.trim()
-        if (cleanName.isNotEmpty()) "$base, $cleanName." else "$base."
-    }
+    val cleanName = userName.trim()
+    val greeting = if (cleanName.isNotEmpty()) "Salut $cleanName" else "Salut"
 
     LaunchedEffect(Unit) {
+        val fmt = DateTimeFormatter.ofPattern("HH:mm")
         while (true) {
-            delay(5500L)
-            suggestionIdx = (suggestionIdx + 1) % HomeSuggestions.size
+            currentTimeText = LocalTime.now().format(fmt)
+            delay(15_000L)
         }
     }
 
-    LaunchedEffect(composerExpanded) {
-        if (composerExpanded) {
-            delay(60L)
+    LaunchedEffect(autoExpandComposer) {
+        if (autoExpandComposer) {
+            delay(80L)
             runCatching { focusRequester.requestFocus() }
         }
     }
@@ -172,6 +186,7 @@ fun CodeHomeScreen(
             micMode = micMode,
             sphereState = sphereState,
             voiceState = voiceState,
+            actionLabel = agentStatus.statusText,
             onToggleMute = onToggleMute,
             onPttChanged = onPttChanged,
             onStopVoice = onStopVoice,
@@ -180,59 +195,180 @@ fun CodeHomeScreen(
         return
     }
 
+    val effectiveState = when {
+        agentStatus.isActive -> SphereState.ACTING
+        isSending -> SphereState.THINKING
+        else -> sphereState
+    }
+
+    val stateLabel = when (effectiveState) {
+        SphereState.IDLE -> "PRÊT"
+        SphereState.LISTENING -> "ÉCOUTE"
+        SphereState.THINKING -> "RÉFLÉCHIT"
+        SphereState.SPEAKING -> "PARLE"
+        SphereState.ACTING -> "ACTION"
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
             .imePadding(),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
+        // En-tête Accueil : heure mono + « Salut {prénom} » à gauche, Historique + Réglages à droite
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 640.dp)
+                .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(top = 4.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = currentTimeText,
+                        style = CodeMonoClockStyle,
+                        color = colors.accent
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = colors.surface,
+                        onClick = onOpenAssistantMenu,
+                        modifier = Modifier.testTag("topbar_assistant_dropdown")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = assistantName,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Icon(
+                                imageVector = Icons.Outlined.KeyboardArrowDown,
+                                contentDescription = "Changer d'assistant",
+                                tint = colors.textSecondary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = greeting,
+                    style = MaterialTheme.typography.displayMedium,
+                    color = colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(
+                    onClick = onHistoryClick,
+                    modifier = Modifier.testTag("topbar_history_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.History,
+                        contentDescription = "Historique",
+                        tint = colors.textSecondary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                IconButton(
+                    onClick = onSettingsClick,
+                    modifier = Modifier.testTag("topbar_settings_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Settings,
+                        contentDescription = "Réglages",
+                        tint = colors.textSecondary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+        }
+
+        // Bannière Mode Agent avec bouton STOP très visible en corail
         AnimatedVisibility(visible = agentStatus.isActive, enter = fadeIn(), exit = fadeOut()) {
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .widthIn(max = 580.dp)
+                    .widthIn(max = 640.dp)
                     .padding(horizontal = 16.dp, vertical = 6.dp),
-                shape = RoundedCornerShape(18.dp),
-                color = colors.surface,
-                border = BorderStroke(1.dp, colors.accent.copy(alpha = 0.6f))
+                shape = RoundedCornerShape(14.dp),
+                color = colors.surface
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    modifier = Modifier.padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    StatusDot(color = colors.accent)
+                    StatusDot(color = colors.alertCoral)
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Agent (${agentStatus.step}/25) · ${agentStatus.statusText}",
-                        style = MaterialTheme.typography.bodySmall,
+                        text = "AGENT ${agentStatus.step}/25 · ${agentStatus.statusText}",
+                        style = MaterialTheme.typography.labelSmall,
                         color = colors.textPrimary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
-                    TextButton(onClick = onStopAgent, modifier = Modifier.testTag("home_agent_stop_button")) {
-                        Icon(Icons.Outlined.Stop, contentDescription = null, tint = StatusError, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("STOP", color = StatusError)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = colors.alertCoral,
+                        onClick = onStopAgent,
+                        modifier = Modifier.testTag("home_agent_stop_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Outlined.Stop,
+                                contentDescription = null,
+                                tint = Color(0xFF07110F),
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "STOP",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = Color(0xFF07110F)
+                            )
+                        }
                     }
                 }
             }
         }
 
+        // Bannière erreur vocale
         AnimatedVisibility(visible = voiceState.errorMessage != null, enter = fadeIn(), exit = fadeOut()) {
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .widthIn(max = 580.dp)
+                    .widthIn(max = 640.dp)
                     .padding(horizontal = 16.dp, vertical = 6.dp),
-                shape = RoundedCornerShape(18.dp),
-                color = StatusError.copy(alpha = 0.14f),
-                border = BorderStroke(1.dp, StatusError.copy(alpha = 0.45f)),
+                shape = RoundedCornerShape(14.dp),
+                color = colors.alertCoral.copy(alpha = 0.16f),
                 onClick = onClearVoiceError
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Outlined.ErrorOutline, contentDescription = null, tint = StatusError, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Outlined.ErrorOutline, contentDescription = null, tint = colors.alertCoral, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = voiceState.errorMessage.orEmpty(),
@@ -245,72 +381,54 @@ fun CodeHomeScreen(
         }
 
         if (messages.isEmpty()) {
-            // Accueil serein : toucher la sphère lance la conversation vocale Gemini Live
-            Box(
+            // Accueil : Noyau centré (~55% de la largeur) + rangée défilante de 4 raccourcis
+            BoxWithConstraints(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .widthIn(max = 560.dp)
-                    .padding(horizontal = 24.dp),
+                    .widthIn(max = 600.dp),
                 contentAlignment = Alignment.Center
             ) {
+                val noyauSize = (maxWidth * 0.55f).coerceIn(156.dp, 244.dp)
+
                 Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
-                    ParticleSphere(
-                        state = if (isSending) SphereState.THINKING else sphereState,
+                    NoyauCore(
+                        state = effectiveState,
                         audioLevel = voiceState.audioLevel,
+                        actionLabel = agentStatus.statusText,
                         contentDescription = "Toucher pour parler à $assistantName",
                         onClick = onStartVoice,
                         modifier = Modifier
-                            .size(if (composerExpanded) 190.dp else 248.dp)
+                            .size(noyauSize)
                             .testTag("home_particle_sphere")
                     )
 
-                    Spacer(modifier = Modifier.height(if (composerExpanded) 18.dp else 30.dp))
+                    Spacer(modifier = Modifier.height(12.dp))
 
                     Text(
-                        text = greeting,
-                        style = MaterialTheme.typography.displayLarge,
-                        color = colors.textPrimary,
-                        textAlign = TextAlign.Center
-                    )
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    Text(
-                        text = HomeSuggestions[suggestionIdx],
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = colors.textSecondary,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
-                            .clickable(role = Role.Button) {
-                                draft = HomeSuggestions[suggestionIdx].removePrefix("Dites : ")
-                                composerExpanded = true
-                            }
-                            .padding(horizontal = 12.dp, vertical = 8.dp)
-                    )
-
-                    Text(
-                        text = "Touchez la sphère pour parler",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.textSecondary.copy(alpha = 0.78f),
-                        modifier = Modifier.padding(top = 6.dp)
+                        text = "$stateLabel · TOUCHEZ POUR PARLER",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (effectiveState == SphereState.ACTING) colors.alertCoral else colors.textSecondary
                     )
 
                     if (!hasGeminiKey) {
-                        Spacer(modifier = Modifier.height(18.dp))
+                        Spacer(modifier = Modifier.height(16.dp))
                         Surface(
-                            shape = RoundedCornerShape(20.dp),
+                            shape = RoundedCornerShape(14.dp),
                             color = colors.surface,
-                            border = BorderStroke(1.dp, colors.border),
                             onClick = onOpenKeySettings,
-                            modifier = Modifier.testTag("home_missing_key_banner")
+                            modifier = Modifier
+                                .padding(horizontal = 16.dp)
+                                .testTag("home_missing_key_banner")
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
@@ -328,10 +446,64 @@ fun CodeHomeScreen(
                             }
                         }
                     }
+
+                    Spacer(modifier = Modifier.height(24.dp))
+
+                    // Rangée défilante de 4 raccourcis
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        QuickShortcuts.forEach { shortcut ->
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = colors.surface,
+                                onClick = {
+                                    when (shortcut.id) {
+                                        "news" -> onSendMessage("Donne-moi les actualités du jour")
+                                        "today" -> onNavigateToday()
+                                        "open_app" -> {
+                                            draft = "Ouvre "
+                                            runCatching { focusRequester.requestFocus() }
+                                        }
+                                        "remember" -> {
+                                            draft = "Retiens que "
+                                            runCatching { focusRequester.requestFocus() }
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.testTag("home_shortcut_${shortcut.id}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = shortcut.icon,
+                                        contentDescription = null,
+                                        tint = colors.accent,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = shortcut.label,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = colors.textPrimary,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
                 }
             }
         } else {
-            // Fil de discussion éditorial avec cartes d'action réelles
+            // Fil de discussion avec mini Noyau + Nouveau
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -347,16 +519,12 @@ fun CodeHomeScreen(
                         .clickable(role = Role.Button, onClick = onStartVoice)
                         .padding(horizontal = 6.dp, vertical = 4.dp)
                 ) {
-                    MiniParticleSphere(modifier = Modifier.size(28.dp))
+                    MiniNoyau(modifier = Modifier.size(26.dp))
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = when {
-                            sphereState == SphereState.ACTING -> "Agit…"
-                            isSending -> "Réfléchit…"
-                            else -> assistantName
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (isSending || sphereState == SphereState.ACTING) colors.accent else colors.textSecondary
+                        text = stateLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (effectiveState == SphereState.ACTING) colors.alertCoral else colors.accent
                     )
                 }
                 TextButton(
@@ -370,7 +538,7 @@ fun CodeHomeScreen(
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Nouveau", color = colors.textSecondary)
+                    Text("Nouveau", color = colors.textSecondary, style = MaterialTheme.typography.labelLarge)
                 }
             }
 
@@ -380,8 +548,8 @@ fun CodeHomeScreen(
                     .weight(1f)
                     .fillMaxWidth()
                     .widthIn(max = 640.dp),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 items(messages, key = { it.id }) { message ->
                     if (message.role == "action") {
@@ -406,9 +574,8 @@ fun CodeHomeScreen(
                                 val safe = source.url.startsWith("https://") || source.url.startsWith("http://")
                                 if (safe) {
                                     Surface(
-                                        shape = RoundedCornerShape(16.dp),
+                                        shape = RoundedCornerShape(14.dp),
                                         color = colors.surface,
-                                        border = BorderStroke(1.dp, colors.border),
                                         onClick = {
                                             runCatching {
                                                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(source.url)))
@@ -416,13 +583,13 @@ fun CodeHomeScreen(
                                         }
                                     ) {
                                         Row(
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Icon(Icons.Outlined.OpenInNew, contentDescription = null, tint = colors.accent, modifier = Modifier.size(14.dp))
                                             Spacer(modifier = Modifier.width(6.dp))
                                             Text(
-                                                text = source.title.take(32),
+                                                text = source.title.take(30),
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = colors.textPrimary,
                                                 maxLines = 1
@@ -437,17 +604,18 @@ fun CodeHomeScreen(
                 if (isSending) {
                     item(key = "thinking_indicator") {
                         Surface(
-                            shape = RoundedCornerShape(20.dp),
-                            color = colors.surface,
-                            border = BorderStroke(1.dp, colors.border)
+                            shape = RoundedCornerShape(14.dp),
+                            color = colors.surface
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                StatusDot(color = if (effectiveState == SphereState.ACTING) colors.alertCoral else colors.accent)
+                                Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = if (sphereState == SphereState.ACTING) "$assistantName agit…" else "$assistantName réfléchit…",
-                                    style = MaterialTheme.typography.bodyMedium,
+                                    text = if (effectiveState == SphereState.ACTING) "$assistantName agit…" else "$assistantName réfléchit…",
+                                    style = MaterialTheme.typography.labelSmall,
                                     color = colors.textSecondary
                                 )
                             }
@@ -457,126 +625,94 @@ fun CodeHomeScreen(
             }
         }
 
-        // Zone de saisie en bas : bouton « Écrire » -> champ « Message à Code… » + micro
-        Box(
+        // Barre de saisie TOUJOURS visible avec grand bouton micro rond à droite
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 640.dp)
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            contentAlignment = Alignment.Center
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            if (!composerExpanded && messages.isEmpty()) {
+            TextField(
+                value = draft,
+                onValueChange = { draft = it },
+                placeholder = {
+                    Text(
+                        text = "Écrire à $assistantName…",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.textSecondary
+                    )
+                },
+                maxLines = 4,
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.Sentences,
+                    imeAction = ImeAction.Send
+                ),
+                keyboardActions = KeyboardActions(
+                    onSend = {
+                        if (draft.isNotBlank() && !isSending) {
+                            onSendMessage(draft)
+                            draft = ""
+                        }
+                    }
+                ),
+                shape = RoundedCornerShape(14.dp),
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = colors.surface,
+                    unfocusedContainerColor = colors.surface,
+                    focusedTextColor = colors.textPrimary,
+                    unfocusedTextColor = colors.textPrimary,
+                    focusedIndicatorColor = Color.Transparent,
+                    unfocusedIndicatorColor = Color.Transparent,
+                    cursorColor = colors.accent
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .focusRequester(focusRequester)
+                    .testTag("home_message_input")
+            )
+
+            if (draft.isNotBlank()) {
                 Surface(
-                    shape = RoundedCornerShape(24.dp),
-                    color = Color.Transparent,
-                    onClick = { composerExpanded = true },
-                    modifier = Modifier.testTag("home_write_button")
+                    shape = CircleShape,
+                    color = if (!isSending) colors.accent else colors.surfaceElevated,
+                    onClick = {
+                        if (!isSending) {
+                            onSendMessage(draft)
+                            draft = ""
+                        }
+                    },
+                    enabled = !isSending,
+                    modifier = Modifier
+                        .size(54.dp)
+                        .testTag("home_send_button")
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 22.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                    Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = Icons.Outlined.Keyboard,
-                            contentDescription = null,
-                            tint = colors.textPrimary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Text(
-                            text = "Écrire",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = colors.textPrimary
+                            imageVector = Icons.AutoMirrored.Rounded.Send,
+                            contentDescription = "Envoyer",
+                            tint = if (!isSending) colors.onAccent else colors.textSecondary,
+                            modifier = Modifier.size(22.dp)
                         )
                     }
                 }
             } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                Surface(
+                    shape = CircleShape,
+                    color = colors.accent,
+                    onClick = onStartVoice,
+                    modifier = Modifier
+                        .size(54.dp)
+                        .testTag("home_mic_button")
                 ) {
-                    TextField(
-                        value = draft,
-                        onValueChange = { draft = it },
-                        placeholder = {
-                            Text(
-                                text = "Message à $assistantName…",
-                                color = colors.textSecondary
-                            )
-                        },
-                        maxLines = 4,
-                        keyboardOptions = KeyboardOptions(
-                            capitalization = KeyboardCapitalization.Sentences,
-                            imeAction = ImeAction.Send
-                        ),
-                        keyboardActions = KeyboardActions(
-                            onSend = {
-                                if (draft.isNotBlank() && !isSending) {
-                                    onSendMessage(draft)
-                                    draft = ""
-                                }
-                            }
-                        ),
-                        shape = RoundedCornerShape(24.dp),
-                        colors = TextFieldDefaults.colors(
-                            focusedContainerColor = colors.surface,
-                            unfocusedContainerColor = colors.surface,
-                            focusedTextColor = colors.textPrimary,
-                            unfocusedTextColor = colors.textPrimary,
-                            focusedIndicatorColor = Color.Transparent,
-                            unfocusedIndicatorColor = Color.Transparent,
-                            cursorColor = colors.accent
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .focusRequester(focusRequester)
-                            .testTag("home_message_input")
-                    )
-
-                    if (draft.isNotBlank()) {
-                        Surface(
-                            shape = CircleShape,
-                            color = if (!isSending) colors.accent else colors.surfaceElevated,
-                            onClick = {
-                                if (!isSending) {
-                                    onSendMessage(draft)
-                                    draft = ""
-                                }
-                            },
-                            enabled = !isSending,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("home_send_button")
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.Send,
-                                    contentDescription = "Envoyer",
-                                    tint = if (!isSending) colors.onAccent else colors.textSecondary,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
-                    } else {
-                        Surface(
-                            shape = CircleShape,
-                            color = colors.surface,
-                            border = BorderStroke(1.dp, colors.border),
-                            onClick = onStartVoice,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("home_mic_button")
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Mic,
-                                    contentDescription = "Parler à $assistantName",
-                                    tint = colors.accent,
-                                    modifier = Modifier.size(21.dp)
-                                )
-                            }
-                        }
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Outlined.Mic,
+                            contentDescription = "Parler à $assistantName",
+                            tint = colors.onAccent,
+                            modifier = Modifier.size(24.dp)
+                        )
                     }
                 }
             }
@@ -590,6 +726,7 @@ private fun LiveVoiceSessionView(
     micMode: MicMode,
     sphereState: SphereState,
     voiceState: VoiceUiState,
+    actionLabel: String,
     onToggleMute: () -> Unit,
     onPttChanged: (Boolean) -> Unit,
     onStopVoice: () -> Unit,
@@ -603,11 +740,9 @@ private fun LiveVoiceSessionView(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceBetween
     ) {
-        // Pastille d'état en direct
         Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = colors.surface,
-            border = BorderStroke(1.dp, colors.border)
+            shape = RoundedCornerShape(14.dp),
+            color = colors.surface
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -615,21 +750,20 @@ private fun LiveVoiceSessionView(
             ) {
                 StatusDot(
                     color = when {
-                        voiceState.isMuted -> StatusError
-                        sphereState == SphereState.SPEAKING -> StatusSuccess
+                        voiceState.isMuted -> colors.alertCoral
+                        sphereState == SphereState.ACTING -> colors.alertCoral
                         else -> colors.accent
                     }
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = voiceState.statusLabel.ifBlank { "Écoute" },
-                    style = MaterialTheme.typography.titleSmall,
+                    text = voiceState.statusLabel.ifBlank { "ÉCOUTE" }.uppercase(),
+                    style = MaterialTheme.typography.labelMedium,
                     color = colors.textPrimary
                 )
             }
         }
 
-        // Sphère active + transcriptions en direct
         Column(
             modifier = Modifier
                 .weight(1f)
@@ -639,9 +773,10 @@ private fun LiveVoiceSessionView(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            ParticleSphere(
+            NoyauCore(
                 state = sphereState,
                 audioLevel = voiceState.audioLevel,
+                actionLabel = actionLabel,
                 contentDescription = "Session vocale active avec $assistantName",
                 onClick = if (micMode == MicMode.CONTINUOUS) onToggleMute else null,
                 modifier = Modifier
@@ -649,7 +784,7 @@ private fun LiveVoiceSessionView(
                     .testTag("voice_live_sphere")
             )
 
-            Spacer(modifier = Modifier.height(22.dp))
+            Spacer(modifier = Modifier.height(24.dp))
 
             if (voiceState.userTranscript.isNotBlank()) {
                 Text(
@@ -664,11 +799,11 @@ private fun LiveVoiceSessionView(
             if (voiceState.assistantTranscript.isNotBlank()) {
                 CodeCard {
                     Text(
-                        text = assistantName,
+                        text = assistantName.uppercase(),
                         style = MaterialTheme.typography.labelSmall,
                         color = colors.accent
                     )
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = voiceState.assistantTranscript,
                         style = MaterialTheme.typography.bodyLarge,
@@ -678,22 +813,20 @@ private fun LiveVoiceSessionView(
             }
         }
 
-        // Contrôles vocaux : Appui pour parler (si sélectionné) + Couper micro + Terminer
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 520.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             if (micMode == MicMode.PUSH_TO_TALK) {
                 Surface(
-                    shape = RoundedCornerShape(28.dp),
+                    shape = RoundedCornerShape(14.dp),
                     color = if (voiceState.isPttPressed) colors.accent else colors.surface,
-                    border = BorderStroke(1.5.dp, colors.accent),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(58.dp)
+                        .height(56.dp)
                         .pointerInput(Unit) {
                             detectTapGestures(
                                 onPress = {
@@ -726,16 +859,15 @@ private fun LiveVoiceSessionView(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Surface(
-                    shape = RoundedCornerShape(24.dp),
+                    shape = RoundedCornerShape(14.dp),
                     color = if (voiceState.isMuted) colors.surfaceElevated else colors.surface,
-                    border = BorderStroke(1.dp, if (voiceState.isMuted) StatusError else colors.border),
                     onClick = onToggleMute,
                     modifier = Modifier
                         .weight(1f)
-                        .height(54.dp)
+                        .height(52.dp)
                         .testTag("voice_mute_button")
                 ) {
                     Row(
@@ -745,12 +877,12 @@ private fun LiveVoiceSessionView(
                         Icon(
                             imageVector = if (voiceState.isMuted) Icons.Outlined.MicOff else Icons.Outlined.Mic,
                             contentDescription = null,
-                            tint = if (voiceState.isMuted) StatusError else colors.textPrimary,
+                            tint = if (voiceState.isMuted) colors.alertCoral else colors.textPrimary,
                             modifier = Modifier.size(20.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = if (voiceState.isMuted) "Réactiver" else "Couper le micro",
+                            text = if (voiceState.isMuted) "Réactiver" else "Muet",
                             style = MaterialTheme.typography.labelLarge,
                             color = colors.textPrimary
                         )
@@ -758,12 +890,12 @@ private fun LiveVoiceSessionView(
                 }
 
                 Surface(
-                    shape = RoundedCornerShape(24.dp),
-                    color = StatusError,
+                    shape = RoundedCornerShape(14.dp),
+                    color = colors.alertCoral,
                     onClick = onStopVoice,
                     modifier = Modifier
                         .weight(1f)
-                        .height(54.dp)
+                        .height(52.dp)
                         .testTag("voice_end_button")
                 ) {
                     Row(
@@ -773,14 +905,14 @@ private fun LiveVoiceSessionView(
                         Icon(
                             imageVector = Icons.Outlined.CallEnd,
                             contentDescription = null,
-                            tint = Color.White,
+                            tint = Color(0xFF07110F),
                             modifier = Modifier.size(20.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = "Terminer",
                             style = MaterialTheme.typography.labelLarge,
-                            color = Color.White
+                            color = Color(0xFF07110F)
                         )
                     }
                 }
@@ -797,17 +929,16 @@ private fun ActionResultCard(message: MessageEntity) {
     val detail = lines.getOrNull(1).orEmpty()
     val status = message.actionStatus ?: "ok"
     val (icon, tint, label) = when (status) {
-        "ok" -> Triple(Icons.Outlined.CheckCircle, StatusSuccess, "Réussi")
+        "ok" -> Triple(Icons.Outlined.CheckCircle, colors.success, "Réussi")
         "cancelled" -> Triple(Icons.Outlined.Cancel, colors.textSecondary, "Annulé")
-        else -> Triple(Icons.Outlined.ErrorOutline, StatusError, "Échoué")
+        else -> Triple(Icons.Outlined.ErrorOutline, colors.alertCoral, "Échoué")
     }
 
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
         Surface(
             modifier = Modifier.widthIn(max = 310.dp),
-            shape = RoundedCornerShape(18.dp),
-            color = colors.surface,
-            border = BorderStroke(1.dp, tint.copy(alpha = 0.4f))
+            shape = RoundedCornerShape(14.dp),
+            color = colors.surface
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
@@ -859,25 +990,18 @@ private fun MessageBubble(
     ) {
         Surface(
             modifier = Modifier.widthIn(max = 310.dp),
-            shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(14.dp),
             color = when {
-                isUser -> colors.accent.copy(alpha = if (colors.isDark) 0.22f else 0.16f)
-                isError -> StatusError.copy(alpha = 0.12f)
+                isUser -> colors.accent.copy(alpha = if (colors.isDark) 0.20f else 0.14f)
+                isError -> colors.alertCoral.copy(alpha = 0.14f)
                 else -> colors.surface
-            },
-            border = BorderStroke(
-                1.dp,
-                when {
-                    isUser -> colors.accent.copy(alpha = 0.4f)
-                    isError -> StatusError.copy(alpha = 0.45f)
-                    else -> colors.border
-                }
-            )
+            }
         ) {
-            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
                 if (!isUser && !isError) {
                     Text(
-                        text = assistantName,
+                        text = assistantName.uppercase(),
+                        fontFamily = JetBrainsMonoFontFamily,
                         style = MaterialTheme.typography.labelSmall,
                         color = colors.accent,
                         modifier = Modifier.padding(bottom = 4.dp)
@@ -888,7 +1012,7 @@ private fun MessageBubble(
                         Icon(
                             imageVector = Icons.Outlined.ErrorOutline,
                             contentDescription = null,
-                            tint = StatusError,
+                            tint = colors.alertCoral,
                             modifier = Modifier
                                 .padding(top = 2.dp)
                                 .size(18.dp)

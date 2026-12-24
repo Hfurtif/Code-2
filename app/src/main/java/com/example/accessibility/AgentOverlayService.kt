@@ -105,9 +105,9 @@ class AgentOverlayService : Service() {
             orientation = LinearLayout.VERTICAL
             setPadding(32, 20, 24, 20)
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#F016151B"))
-                cornerRadius = 48f
-                setStroke(2, Color.parseColor("#8E93C9"))
+                setColor(Color.parseColor("#F50F1C19"))
+                cornerRadius = 38f
+                setStroke(3, Color.parseColor("#54E0A4"))
             }
         }
 
@@ -119,7 +119,7 @@ class AgentOverlayService : Service() {
 
         val tv = TextView(this).apply {
             text = currentStepText
-            setTextColor(Color.parseColor("#F2EFE8"))
+            setTextColor(Color.parseColor("#EAF5F0"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             maxLines = 2
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
@@ -130,16 +130,17 @@ class AgentOverlayService : Service() {
 
         val stopBtn = Button(this).apply {
             text = "STOP"
-            setTextColor(Color.WHITE)
+            setTextColor(Color.parseColor("#07110F"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            setPadding(24, 10, 24, 10)
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setPadding(28, 12, 28, 12)
             minHeight = 0
             minimumHeight = 0
             minWidth = 0
             minimumWidth = 0
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#D94A4A"))
-                cornerRadius = 36f
+                setColor(Color.parseColor("#FF7A66"))
+                cornerRadius = 28f
             }
             setOnClickListener {
                 resolvePendingConfirmation(false)
@@ -159,12 +160,12 @@ class AgentOverlayService : Service() {
             setPadding(0, 14, 0, 0)
         }
         val cTitle = TextView(this).apply {
-            setTextColor(Color.parseColor("#F2EFE8"))
+            setTextColor(Color.parseColor("#EAF5F0"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             setTypeface(typeface, android.graphics.Typeface.BOLD)
         }
         val cDetail = TextView(this).apply {
-            setTextColor(Color.parseColor("#C7C5CD"))
+            setTextColor(Color.parseColor("#8CA69D"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             setPadding(0, 4, 0, 12)
             maxLines = 4
@@ -175,12 +176,12 @@ class AgentOverlayService : Service() {
         }
         val cancelBtn = Button(this).apply {
             text = "Annuler"
-            setTextColor(Color.parseColor("#F2EFE8"))
+            setTextColor(Color.parseColor("#FF7A66"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             setPadding(24, 10, 24, 10)
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#2B2A34"))
-                cornerRadius = 32f
+                setColor(Color.parseColor("#162823"))
+                cornerRadius = 28f
             }
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -193,12 +194,13 @@ class AgentOverlayService : Service() {
         }
         val confirmBtn = Button(this).apply {
             text = "Confirmer"
-            setTextColor(Color.parseColor("#0E0C11"))
+            setTextColor(Color.parseColor("#07110F"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
             setPadding(24, 10, 24, 10)
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#8E93C9"))
-                cornerRadius = 32f
+                setColor(Color.parseColor("#54E0A4"))
+                cornerRadius = 28f
             }
             setOnClickListener {
                 resolvePendingConfirmation(true)

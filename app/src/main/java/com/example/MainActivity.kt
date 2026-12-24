@@ -47,7 +47,7 @@ import com.example.ui.SettingsRoute
 import com.example.ui.components.ActionConfirmationDialog
 import com.example.ui.components.CodeBottomNavigationBar
 import com.example.ui.components.CodeTopBar
-import com.example.ui.components.MiniParticleSphere
+import com.example.ui.components.MiniNoyau
 import com.example.ui.screens.CodeHomeScreen
 import com.example.ui.screens.FilesScreen
 import com.example.ui.screens.HistorySheet
@@ -270,63 +270,13 @@ private fun CodeApp(
                 Scaffold(
                     containerColor = colors.background,
                     topBar = {
-                        Box(modifier = Modifier.fillMaxWidth()) {
+                        if (selectedTab != MainTab.CODE) {
                             CodeTopBar(
-                                title = if (selectedTab == MainTab.CODE) activeAssistantName else selectedTab.label,
-                                showDropdown = selectedTab == MainTab.CODE,
-                                onTitleClick = if (selectedTab == MainTab.CODE) {
-                                    { showAssistantMenu = true }
-                                } else null,
+                                title = selectedTab.label,
+                                showDropdown = false,
                                 onHistoryClick = { showHistory = true },
                                 onSettingsClick = { settingsRoute = SettingsRoute.Root }
                             )
-                            Box(modifier = Modifier.align(Alignment.BottomCenter)) {
-                                DropdownMenu(
-                                    expanded = showAssistantMenu,
-                                    onDismissRequest = { showAssistantMenu = false },
-                                    containerColor = colors.surface
-                                ) {
-                                    assistants.forEach { assistant ->
-                                        DropdownMenuItem(
-                                            text = {
-                                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                                    MiniParticleSphere(modifier = Modifier.size(22.dp))
-                                                    Spacer(modifier = Modifier.width(10.dp))
-                                                    Column {
-                                                        Text(
-                                                            text = assistant.name,
-                                                            style = MaterialTheme.typography.titleSmall,
-                                                            color = if (assistant.id == prefs.activeAssistantId) colors.accent else colors.textPrimary
-                                                        )
-                                                        Text(
-                                                            text = assistant.tone,
-                                                            style = MaterialTheme.typography.bodySmall,
-                                                            color = colors.textSecondary
-                                                        )
-                                                    }
-                                                }
-                                            },
-                                            onClick = {
-                                                vm.setActiveAssistant(assistant.id)
-                                                showAssistantMenu = false
-                                            }
-                                        )
-                                    }
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                "Gérer les assistants…",
-                                                color = colors.accent,
-                                                style = MaterialTheme.typography.labelLarge
-                                            )
-                                        },
-                                        onClick = {
-                                            showAssistantMenu = false
-                                            settingsRoute = SettingsRoute.Assistants
-                                        }
-                                    )
-                                }
-                            }
                         }
                     },
                     bottomBar = {
@@ -339,65 +289,126 @@ private fun CodeApp(
                         }
                     }
                 ) { innerPadding ->
-                    Crossfade(
-                        targetState = selectedTab,
+                    Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .background(colors.background)
-                            .padding(innerPadding),
-                        label = "tab_crossfade"
-                    ) { tab ->
-                        when (tab) {
-                            MainTab.CODE -> CodeHomeScreen(
-                                assistantName = activeAssistantName,
-                                userName = prefs.userName,
-                                hasGeminiKey = keyStatus.hasGeminiKey,
-                                micMode = prefs.micMode,
-                                messages = messages,
-                                lastSources = lastSources,
-                                agentStatus = agentStatus,
-                                autoExpandComposer = autoExpandComposer,
-                                isSending = isSending,
-                                sphereState = sphereState,
-                                voiceState = voiceState,
-                                onStartVoice = startVoiceWithPermissions,
-                                onStopVoice = vm::stopVoiceSession,
-                                onToggleMute = vm::toggleMute,
-                                onPttChanged = vm::setPushToTalkPressed,
-                                onClearVoiceError = vm::clearVoiceError,
-                                onStopAgent = vm::stopAgent,
-                                onSendMessage = vm::sendMessage,
-                                onRetryLast = vm::retryLastMessage,
-                                onNewConversation = vm::startNewConversation,
-                                onOpenKeySettings = { settingsRoute = SettingsRoute.ApiKeys }
-                            )
-                            MainTab.TODAY -> TodayScreen(
-                                preferences = prefs,
-                                tasks = tasks,
-                                briefState = briefState,
-                                onGenerateBrief = { vm.generateMorningBrief(autoSpeak = false) },
-                                onToggleBriefSpeech = vm::toggleBriefSpeech,
-                                onAddTask = vm::addTask,
-                                onMarkDone = vm::markTaskDone,
-                                onMarkDropped = vm::markTaskDropped,
-                                onSaveBriefSchedule = vm::saveMorningBriefSchedule,
-                                onSaveWeatherCity = vm::saveWeatherCity
-                            )
-                            MainTab.MEMORY -> MemoryScreen(
-                                memories = memories,
-                                onAddMemory = vm::addMemory,
-                                onUpdateMemory = vm::updateMemory,
-                                onDeleteMemory = vm::deleteMemory,
-                                onClearAll = vm::clearMemories,
-                                onExportJson = vm::exportMemoriesJson,
-                                onImportJson = vm::importMemoriesJson
-                            )
-                            MainTab.FILES -> FilesScreen(
-                                notes = notes,
-                                onCreateNote = vm::createNote,
-                                onUpdateNote = vm::updateNote,
-                                onDeleteNote = vm::deleteNote
-                            )
+                            .padding(innerPadding)
+                    ) {
+                        Crossfade(
+                            targetState = selectedTab,
+                            modifier = Modifier.fillMaxSize(),
+                            label = "tab_crossfade"
+                        ) { tab ->
+                            when (tab) {
+                                MainTab.CODE -> Box(modifier = Modifier.fillMaxSize()) {
+                                    CodeHomeScreen(
+                                        assistantName = activeAssistantName,
+                                        userName = prefs.userName,
+                                        hasGeminiKey = keyStatus.hasGeminiKey,
+                                        micMode = prefs.micMode,
+                                        messages = messages,
+                                        lastSources = lastSources,
+                                        agentStatus = agentStatus,
+                                        autoExpandComposer = autoExpandComposer,
+                                        isSending = isSending,
+                                        sphereState = sphereState,
+                                        voiceState = voiceState,
+                                        onStartVoice = startVoiceWithPermissions,
+                                        onStopVoice = vm::stopVoiceSession,
+                                        onToggleMute = vm::toggleMute,
+                                        onPttChanged = vm::setPushToTalkPressed,
+                                        onClearVoiceError = vm::clearVoiceError,
+                                        onStopAgent = vm::stopAgent,
+                                        onSendMessage = vm::sendMessage,
+                                        onRetryLast = vm::retryLastMessage,
+                                        onNewConversation = vm::startNewConversation,
+                                        onOpenKeySettings = { settingsRoute = SettingsRoute.ApiKeys },
+                                        onHistoryClick = { showHistory = true },
+                                        onSettingsClick = { settingsRoute = SettingsRoute.Root },
+                                        onOpenAssistantMenu = { showAssistantMenu = true },
+                                        onNavigateToday = { selectedTab = MainTab.TODAY }
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopStart)
+                                            .padding(start = 16.dp, top = 76.dp)
+                                    ) {
+                                        DropdownMenu(
+                                            expanded = showAssistantMenu,
+                                            onDismissRequest = { showAssistantMenu = false },
+                                            containerColor = colors.surface
+                                        ) {
+                                            assistants.forEach { assistant ->
+                                                DropdownMenuItem(
+                                                    text = {
+                                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                                            MiniNoyau(modifier = Modifier.size(22.dp))
+                                                            Spacer(modifier = Modifier.width(10.dp))
+                                                            Column {
+                                                                Text(
+                                                                    text = assistant.name,
+                                                                    style = MaterialTheme.typography.titleSmall,
+                                                                    color = if (assistant.id == prefs.activeAssistantId) colors.accent else colors.textPrimary
+                                                                )
+                                                                Text(
+                                                                    text = assistant.tone,
+                                                                    style = MaterialTheme.typography.bodySmall,
+                                                                    color = colors.textSecondary
+                                                                )
+                                                            }
+                                                        }
+                                                    },
+                                                    onClick = {
+                                                        vm.setActiveAssistant(assistant.id)
+                                                        showAssistantMenu = false
+                                                    }
+                                                )
+                                            }
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Text(
+                                                        "Gérer les assistants…",
+                                                        color = colors.accent,
+                                                        style = MaterialTheme.typography.labelLarge
+                                                    )
+                                                },
+                                                onClick = {
+                                                    showAssistantMenu = false
+                                                    settingsRoute = SettingsRoute.Assistants
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                                MainTab.TODAY -> TodayScreen(
+                                    preferences = prefs,
+                                    tasks = tasks,
+                                    briefState = briefState,
+                                    onGenerateBrief = { vm.generateMorningBrief(autoSpeak = false) },
+                                    onToggleBriefSpeech = vm::toggleBriefSpeech,
+                                    onAddTask = vm::addTask,
+                                    onMarkDone = vm::markTaskDone,
+                                    onMarkDropped = vm::markTaskDropped,
+                                    onSaveBriefSchedule = vm::saveMorningBriefSchedule,
+                                    onSaveWeatherCity = vm::saveWeatherCity
+                                )
+                                MainTab.MEMORY -> MemoryScreen(
+                                    memories = memories,
+                                    onAddMemory = vm::addMemory,
+                                    onUpdateMemory = vm::updateMemory,
+                                    onDeleteMemory = vm::deleteMemory,
+                                    onClearAll = vm::clearMemories,
+                                    onExportJson = vm::exportMemoriesJson,
+                                    onImportJson = vm::importMemoriesJson
+                                )
+                                MainTab.FILES -> FilesScreen(
+                                    notes = notes,
+                                    onCreateNote = vm::createNote,
+                                    onUpdateNote = vm::updateNote,
+                                    onDeleteNote = vm::deleteNote
+                                )
+                            }
                         }
                     }
                 }

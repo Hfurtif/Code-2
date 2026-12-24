@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
+import kotlin.math.abs
 
 enum class ThemeMode(val id: String) {
     NUIT("nuit"),
@@ -38,6 +39,8 @@ data class CodeColors(
     val textSecondary: Color,
     val accent: Color,
     val onAccent: Color,
+    val alertCoral: Color,
+    val success: Color,
     val bottomBarBackground: Color,
     val sphereDotPrimary: Color,
     val sphereDotGold: Color
@@ -52,8 +55,10 @@ val LocalCodeColors = staticCompositionLocalOf {
         border = NuitBorder,
         textPrimary = NuitTextPrimary,
         textSecondary = NuitTextSecondary,
-        accent = Color(0xFF8E93C9),
-        onAccent = Color(0xFF141318),
+        accent = NuitAccent,
+        onAccent = Color(0xFF07110F),
+        alertCoral = AlertCoral,
+        success = StatusSuccess,
         bottomBarBackground = NuitBottomBar,
         sphereDotPrimary = NuitSphereDot,
         sphereDotGold = NuitSphereGold
@@ -61,10 +66,10 @@ val LocalCodeColors = staticCompositionLocalOf {
 }
 
 val CodeShapes = Shapes(
-    small = RoundedCornerShape(12.dp),
-    medium = RoundedCornerShape(18.dp),
-    large = RoundedCornerShape(24.dp),
-    extraLarge = RoundedCornerShape(28.dp)
+    small = RoundedCornerShape(10.dp),
+    medium = RoundedCornerShape(14.dp),
+    large = RoundedCornerShape(14.dp),
+    extraLarge = RoundedCornerShape(14.dp)
 )
 
 object CodeTheme {
@@ -76,9 +81,9 @@ object CodeTheme {
 @Composable
 fun CodeAppTheme(
     themeMode: ThemeMode = ThemeMode.NUIT,
-    accentHue: Float = 235f,
-    accentSaturation: Float = 0.35f,
-    accentLightness: Float = 0.67f,
+    accentHue: Float = 154f,
+    accentSaturation: Float = 0.69f,
+    accentLightness: Float = 0.60f,
     content: @Composable () -> Unit
 ) {
     val isDark = when (themeMode) {
@@ -87,13 +92,23 @@ fun CodeAppTheme(
         ThemeMode.AUTO -> isSystemInDarkTheme()
     }
 
-    val rawAccent = hslToColor(accentHue, accentSaturation, accentLightness)
-    val effectiveAccent = if (!isDark && accentLightness > 0.72f) {
-        hslToColor(accentHue, accentSaturation.coerceAtLeast(0.28f), 0.45f)
+    // L'ancien préréglage par défaut (pervenche 235°) et le nouveau (émeraude 154°)
+    // basculent automatiquement sur les couleurs exactes de l'identité Émeraude.
+    val isDefaultAccent = (abs(accentHue - 235f) < 1f && abs(accentSaturation - 0.35f) < 0.02f) ||
+        (abs(accentHue - 154f) < 1f && abs(accentSaturation - 0.69f) < 0.02f && abs(accentLightness - 0.60f) < 0.02f)
+
+    val effectiveAccent = if (isDefaultAccent) {
+        if (isDark) NuitAccent else LinAccent
     } else {
-        rawAccent
+        val raw = hslToColor(accentHue, accentSaturation, accentLightness)
+        if (!isDark && accentLightness > 0.58f) {
+            hslToColor(accentHue, accentSaturation.coerceAtLeast(0.45f), 0.34f)
+        } else {
+            raw
+        }
     }
     val onAccent = contrastTextFor(effectiveAccent)
+    val successColor = if (isDark) StatusSuccess else StatusSuccessLight
 
     val codeColors = if (isDark) {
         CodeColors(
@@ -106,8 +121,10 @@ fun CodeAppTheme(
             textSecondary = NuitTextSecondary,
             accent = effectiveAccent,
             onAccent = onAccent,
+            alertCoral = AlertCoral,
+            success = successColor,
             bottomBarBackground = NuitBottomBar,
-            sphereDotPrimary = NuitSphereDot,
+            sphereDotPrimary = effectiveAccent,
             sphereDotGold = NuitSphereGold
         )
     } else {
@@ -121,8 +138,10 @@ fun CodeAppTheme(
             textSecondary = LinTextSecondary,
             accent = effectiveAccent,
             onAccent = onAccent,
+            alertCoral = AlertCoral,
+            success = successColor,
             bottomBarBackground = LinBottomBar,
-            sphereDotPrimary = LinSphereDot,
+            sphereDotPrimary = effectiveAccent,
             sphereDotGold = LinSphereGold
         )
     }
@@ -140,8 +159,8 @@ fun CodeAppTheme(
             surfaceVariant = NuitSurfaceElevated,
             onSurfaceVariant = NuitTextSecondary,
             outline = NuitBorder,
-            error = StatusError,
-            onError = Color(0xFF141318)
+            error = AlertCoral,
+            onError = Color(0xFF07110F)
         )
     } else {
         lightColorScheme(
@@ -156,7 +175,7 @@ fun CodeAppTheme(
             surfaceVariant = LinSurfaceElevated,
             onSurfaceVariant = LinTextSecondary,
             outline = LinBorder,
-            error = Color(0xFFB33A3A),
+            error = Color(0xFFC94433),
             onError = Color.White
         )
     }

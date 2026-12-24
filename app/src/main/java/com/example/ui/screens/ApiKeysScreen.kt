@@ -148,7 +148,7 @@ fun ApiKeysScreen(
                         )
                     }
                 },
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(14.dp),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = colors.accent,
                     unfocusedBorderColor = colors.border,
@@ -177,7 +177,7 @@ fun ApiKeysScreen(
                         }
                     },
                     enabled = geminiDraft.isNotBlank(),
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = colors.accent,
                         contentColor = colors.onAccent
@@ -191,7 +191,7 @@ fun ApiKeysScreen(
 
                 OutlinedButton(
                     onClick = { onTestGeminiKey(geminiDraft.ifBlank { null }) },
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .weight(1f)
                         .testTag("key_test_gemini_button")
@@ -342,7 +342,7 @@ private fun OptionalKeyRow(
                 placeholder = { Text(placeholder, color = colors.textSecondary) },
                 singleLine = true,
                 visualTransformation = PasswordVisualTransformation(),
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(14.dp),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = colors.accent,
                     unfocusedBorderColor = colors.border,
@@ -356,7 +356,7 @@ private fun OptionalKeyRow(
             OutlinedButton(
                 onClick = onSave,
                 enabled = value.isNotBlank(),
-                shape = RoundedCornerShape(16.dp)
+                shape = RoundedCornerShape(14.dp)
             ) {
                 Text("Sauver", color = if (value.isNotBlank()) colors.accent else colors.textSecondary)
             }

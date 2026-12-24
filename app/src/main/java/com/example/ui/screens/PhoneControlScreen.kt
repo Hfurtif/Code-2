@@ -257,7 +257,7 @@ fun PhoneControlScreen(
                             )
                         }
                     },
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.testTag("phone_control_app_info_button")
                 ) {
                     Text("Ouvrir Infos de l'application", color = colors.textPrimary)
@@ -375,14 +375,13 @@ private fun PermissionStatusRow(
         Spacer(modifier = Modifier.width(8.dp))
         if (granted) {
             Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = StatusSuccess.copy(alpha = 0.14f),
-                border = BorderStroke(1.dp, StatusSuccess.copy(alpha = 0.4f))
+                shape = RoundedCornerShape(10.dp),
+                color = colors.success.copy(alpha = 0.16f)
             ) {
                 Text(
-                    text = "Actif",
+                    text = "ACTIF",
                     style = MaterialTheme.typography.labelSmall,
-                    color = StatusSuccess,
+                    color = colors.success,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                 )
             }

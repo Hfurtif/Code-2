@@ -91,10 +91,10 @@ data class AgentUiState(
 )
 
 enum class MainTab(val route: String, val label: String) {
-    CODE("code", "Code"),
-    TODAY("today", "Aujourd'hui"),
-    MEMORY("memory", "Mémoire"),
-    FILES("files", "Fichiers")
+    CODE("code", "Parler"),
+    TODAY("today", "Journée"),
+    MEMORY("memory", "Souvenirs"),
+    FILES("files", "Documents")
 }
 
 sealed class SettingsRoute {

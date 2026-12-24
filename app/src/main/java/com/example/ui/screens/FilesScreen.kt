@@ -1,7 +1,9 @@
 package com.example.ui.screens
 
 import android.content.Intent
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -19,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
@@ -29,6 +32,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -38,6 +42,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
@@ -45,7 +51,9 @@ import androidx.compose.ui.unit.dp
 import com.example.data.local.db.NoteEntity
 import com.example.ui.components.CodeCard
 import com.example.ui.theme.CodeTheme
-import com.example.ui.theme.StatusError
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun FilesScreen(
@@ -57,6 +65,7 @@ fun FilesScreen(
 ) {
     val colors = CodeTheme.colors
     val context = LocalContext.current
+    val dateFmt = remember { SimpleDateFormat("d MMM", Locale.FRENCH) }
 
     var query by remember { mutableStateOf("") }
     var editingNote by remember { mutableStateOf<NoteEntity?>(null) }
@@ -73,30 +82,31 @@ fun FilesScreen(
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         item(key = "search_bar") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .widthIn(max = 600.dp),
+                    .widthIn(max = 600.dp)
+                    .padding(bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = { Text("Rechercher vos fichiers…", color = colors.textSecondary) },
+                    placeholder = { Text("Rechercher un document…", color = colors.textSecondary) },
                     leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, tint = colors.textSecondary) },
                     singleLine = true,
-                    shape = RoundedCornerShape(22.dp),
+                    shape = RoundedCornerShape(14.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedContainerColor = colors.surface,
                         unfocusedContainerColor = colors.surface,
                         focusedBorderColor = colors.accent,
-                        unfocusedBorderColor = colors.border,
+                        unfocusedBorderColor = Color.Transparent,
                         focusedTextColor = colors.textPrimary,
                         unfocusedTextColor = colors.textPrimary
                     ),
@@ -106,12 +116,12 @@ fun FilesScreen(
                 )
                 Button(
                     onClick = { showCreate = true },
-                    shape = RoundedCornerShape(20.dp),
+                    shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
                     modifier = Modifier.testTag("files_add_button")
                 ) {
-                    Icon(Icons.Outlined.Add, contentDescription = "Nouveau fichier", modifier = Modifier.size(20.dp))
+                    Icon(Icons.Outlined.Add, contentDescription = "Nouveau document", modifier = Modifier.size(20.dp))
                 }
             }
         }
@@ -120,7 +130,7 @@ fun FilesScreen(
             item(key = "empty_files") {
                 CodeCard(modifier = Modifier.widthIn(max = 600.dp)) {
                     Text(
-                        text = if (query.isBlank()) "Aucun fichier enregistré" else "Aucun résultat",
+                        text = if (query.isBlank()) "Aucun document enregistré" else "Aucun résultat",
                         style = MaterialTheme.typography.titleMedium,
                         color = colors.textPrimary
                     )
@@ -133,64 +143,77 @@ fun FilesScreen(
                 }
             }
         } else {
+            // Liste compacte avec icône et date mono
             items(filtered, key = { it.id }) { note ->
-                CodeCard(
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = colors.surface,
+                    shadowElevation = if (colors.isDark) 0.dp else 1.dp,
                     onClick = { editingNote = note },
-                    modifier = Modifier.widthIn(max = 600.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 600.dp)
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.Top
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(colors.surfaceElevated),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Description,
+                                contentDescription = null,
+                                tint = colors.accent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = note.title,
-                                style = MaterialTheme.typography.headlineSmall,
+                                style = MaterialTheme.typography.titleSmall,
                                 color = colors.textPrimary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = note.content.ifBlank { "Document vide" },
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = colors.textSecondary,
-                                maxLines = 3,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Text(
-                                text = relativeFrenchTime(note.updatedAt),
+                                text = dateFmt.format(Date(note.updatedAt)).uppercase(),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = colors.textSecondary.copy(alpha = 0.85f)
+                                color = colors.textSecondary,
+                                maxLines = 1
                             )
                         }
-                        Column {
-                            IconButton(onClick = {
-                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                                    type = "text/plain"
-                                    putExtra(Intent.EXTRA_SUBJECT, note.title)
-                                    putExtra(Intent.EXTRA_TEXT, "${note.title}\n\n${note.content}")
-                                }
-                                context.startActivity(Intent.createChooser(sendIntent, "Partager ${note.title}"))
-                            }) {
-                                Icon(Icons.Outlined.Share, contentDescription = "Partager", tint = colors.textSecondary, modifier = Modifier.size(18.dp))
+                        IconButton(onClick = {
+                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, note.title)
+                                putExtra(Intent.EXTRA_TEXT, "${note.title}\n\n${note.content}")
                             }
-                            IconButton(onClick = { pendingDelete = note }) {
-                                Icon(Icons.Outlined.DeleteOutline, contentDescription = "Supprimer", tint = colors.textSecondary, modifier = Modifier.size(18.dp))
-                            }
+                            context.startActivity(Intent.createChooser(sendIntent, "Partager ${note.title}"))
+                        }) {
+                            Icon(Icons.Outlined.Share, contentDescription = "Partager", tint = colors.textSecondary, modifier = Modifier.size(18.dp))
+                        }
+                        IconButton(onClick = { pendingDelete = note }) {
+                            Icon(Icons.Outlined.DeleteOutline, contentDescription = "Supprimer", tint = colors.textSecondary, modifier = Modifier.size(18.dp))
                         }
                     }
                 }
             }
         }
 
-        item(key = "spacer") { Spacer(modifier = Modifier.height(12.dp)) }
+        item(key = "spacer") { Spacer(modifier = Modifier.height(16.dp)) }
     }
 
     if (showCreate) {
         NoteEditorDialog(
-            dialogTitle = "Nouveau fichier",
+            dialogTitle = "Nouveau document",
             initialTitle = "",
             initialContent = "",
             onDismiss = { showCreate = false },
@@ -203,7 +226,7 @@ fun FilesScreen(
 
     editingNote?.let { note ->
         NoteEditorDialog(
-            dialogTitle = "Modifier le fichier",
+            dialogTitle = "Modifier le document",
             initialTitle = note.title,
             initialContent = note.content,
             onDismiss = { editingNote = null },
@@ -218,6 +241,7 @@ fun FilesScreen(
         AlertDialog(
             onDismissRequest = { pendingDelete = null },
             containerColor = colors.surface,
+            shape = RoundedCornerShape(14.dp),
             title = { Text("Supprimer « ${note.title} » ?", color = colors.textPrimary) },
             text = { Text("Cette action est définitive.", color = colors.textSecondary) },
             confirmButton = {
@@ -226,7 +250,8 @@ fun FilesScreen(
                         onDeleteNote(note.id)
                         pendingDelete = null
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = StatusError, contentColor = androidx.compose.ui.graphics.Color.White)
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.alertCoral, contentColor = Color(0xFF07110F))
                 ) { Text("Supprimer") }
             },
             dismissButton = {
@@ -251,6 +276,7 @@ private fun NoteEditorDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = colors.surface,
+        shape = RoundedCornerShape(14.dp),
         title = { Text(dialogTitle, color = colors.textPrimary) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -259,7 +285,7 @@ private fun NoteEditorDialog(
                     onValueChange = { title = it },
                     label = { Text("Titre") },
                     singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
@@ -268,7 +294,7 @@ private fun NoteEditorDialog(
                     label = { Text("Contenu") },
                     minLines = 4,
                     maxLines = 10,
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
             }
@@ -277,6 +303,7 @@ private fun NoteEditorDialog(
             Button(
                 onClick = { onSave(title.trim(), content) },
                 enabled = title.isNotBlank() || content.isNotBlank(),
+                shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent)
             ) { Text("Enregistrer") }
         },
@@ -284,14 +311,4 @@ private fun NoteEditorDialog(
             TextButton(onClick = onDismiss) { Text("Annuler", color = colors.textSecondary) }
         }
     )
-}
-
-private fun relativeFrenchTime(timestampMillis: Long): String {
-    val diffSec = ((System.currentTimeMillis() - timestampMillis) / 1000L).coerceAtLeast(0L)
-    return when {
-        diffSec < 60L -> "à l'instant"
-        diffSec < 3600L -> "il y a ${diffSec / 60L} min"
-        diffSec < 86_400L -> "il y a ${diffSec / 3600L} h"
-        else -> "il y a ${diffSec / 86_400L} j"
-    }
 }

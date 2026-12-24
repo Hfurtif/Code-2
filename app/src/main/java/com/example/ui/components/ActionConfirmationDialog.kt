@@ -1,7 +1,10 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -16,6 +19,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.tools.PendingConfirmation
@@ -31,15 +35,24 @@ fun ActionConfirmationDialog(
     AlertDialog(
         onDismissRequest = onCancel,
         containerColor = colors.surface,
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(14.dp),
         title = {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Outlined.Shield,
-                    contentDescription = null,
-                    tint = colors.accent
-                )
-                Spacer(modifier = Modifier.width(10.dp))
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(colors.alertCoral.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Shield,
+                        contentDescription = null,
+                        tint = colors.alertCoral,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
                 Text(
                     text = confirmation.title,
                     style = MaterialTheme.typography.titleLarge,
@@ -57,22 +70,23 @@ fun ActionConfirmationDialog(
         confirmButton = {
             Button(
                 onClick = onConfirm,
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = colors.accent,
                     contentColor = colors.onAccent
                 ),
                 modifier = Modifier.testTag("confirm_action_button")
             ) {
-                Text(confirmation.confirmLabel)
+                Text(confirmation.confirmLabel, style = MaterialTheme.typography.labelLarge)
             }
         },
         dismissButton = {
             TextButton(
                 onClick = onCancel,
+                shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.testTag("cancel_action_button")
             ) {
-                Text("Annuler", color = colors.textSecondary)
+                Text("Annuler", color = colors.alertCoral, style = MaterialTheme.typography.labelLarge)
             }
         }
     )

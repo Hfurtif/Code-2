@@ -1,6 +1,5 @@
 package com.example.ui.components
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -23,17 +22,19 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
-import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.Checklist
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
-import androidx.compose.material.icons.outlined.Psychology
+import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.Psychology
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -48,6 +49,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.ui.MainTab
@@ -60,16 +62,17 @@ fun CodeCard(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val colors = CodeTheme.colors
-    val shape = RoundedCornerShape(24.dp)
+    val shape = RoundedCornerShape(14.dp)
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = shape,
         color = colors.surface,
-        border = BorderStroke(1.dp, colors.border),
+        tonalElevation = 0.dp,
+        shadowElevation = if (colors.isDark) 0.dp else 1.dp,
         onClick = onClick ?: {},
         enabled = onClick != null
     ) {
-        Column(modifier = Modifier.padding(18.dp), content = content)
+        Column(modifier = Modifier.padding(16.dp), content = content)
     }
 }
 
@@ -86,14 +89,14 @@ fun CodeSectionGroup(
                 text = title.uppercase(),
                 style = MaterialTheme.typography.labelMedium,
                 color = colors.textSecondary,
-                modifier = Modifier.padding(start = 6.dp, bottom = 10.dp)
+                modifier = Modifier.padding(start = 4.dp, bottom = 8.dp)
             )
         }
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(14.dp),
             color = colors.surface,
-            border = BorderStroke(1.dp, colors.border)
+            shadowElevation = if (colors.isDark) 0.dp else 1.dp
         ) {
             Column(content = content)
         }
@@ -129,11 +132,11 @@ fun CodeSettingsRow(
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = colors.textSecondary,
-                    modifier = Modifier.size(19.dp)
+                    tint = colors.accent,
+                    modifier = Modifier.size(18.dp)
                 )
             }
-            Spacer(modifier = Modifier.width(14.dp))
+            Spacer(modifier = Modifier.width(12.dp))
             Text(
                 text = label,
                 style = MaterialTheme.typography.bodyLarge,
@@ -146,7 +149,7 @@ fun CodeSettingsRow(
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = value,
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.labelMedium,
                     color = colors.textSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -164,7 +167,7 @@ fun CodeSettingsRow(
             HorizontalDivider(
                 modifier = Modifier.padding(horizontal = 16.dp),
                 thickness = 1.dp,
-                color = colors.border
+                color = colors.border.copy(alpha = 0.5f)
             )
         }
     }
@@ -184,7 +187,7 @@ fun CodeTopBar(
         modifier = modifier
             .fillMaxWidth()
             .statusBarsPadding()
-            .padding(horizontal = 8.dp, vertical = 6.dp),
+            .padding(horizontal = 8.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
@@ -196,13 +199,13 @@ fun CodeTopBar(
                 imageVector = Icons.Outlined.History,
                 contentDescription = "Historique",
                 tint = colors.textSecondary,
-                modifier = Modifier.size(24.dp)
+                modifier = Modifier.size(22.dp)
             )
         }
 
         val titleRowModifier = if (onTitleClick != null) {
             Modifier
-                .clip(RoundedCornerShape(16.dp))
+                .clip(RoundedCornerShape(14.dp))
                 .clickable(role = Role.Button, onClick = onTitleClick)
                 .testTag("topbar_assistant_dropdown")
                 .padding(horizontal = 12.dp, vertical = 8.dp)
@@ -240,7 +243,7 @@ fun CodeTopBar(
                 imageVector = Icons.Outlined.Settings,
                 contentDescription = "Réglages",
                 tint = colors.textSecondary,
-                modifier = Modifier.size(24.dp)
+                modifier = Modifier.size(22.dp)
             )
         }
     }
@@ -268,7 +271,7 @@ fun CodeSubTopBar(
                 imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowLeft,
                 contentDescription = "Retour",
                 tint = colors.textPrimary,
-                modifier = Modifier.size(26.dp)
+                modifier = Modifier.size(24.dp)
             )
         }
         Text(
@@ -278,13 +281,17 @@ fun CodeSubTopBar(
             modifier = Modifier
                 .weight(1f)
                 .padding(end = 48.dp),
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            textAlign = TextAlign.Center,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
     }
 }
 
+/**
+ * Barre de navigation flottante en forme de pilule :
+ * Parler, Journée, Souvenirs, Documents.
+ */
 @Composable
 fun CodeBottomNavigationBar(
     selectedTab: MainTab,
@@ -293,67 +300,83 @@ fun CodeBottomNavigationBar(
     modifier: Modifier = Modifier
 ) {
     val colors = CodeTheme.colors
-    Column(
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .background(colors.bottomBarBackground)
             .windowInsetsPadding(WindowInsets.navigationBars)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center
     ) {
-        HorizontalDivider(thickness = 1.dp, color = colors.border.copy(alpha = 0.65f))
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(64.dp)
-                .padding(horizontal = 8.dp),
-            horizontalArrangement = Arrangement.SpaceAround,
-            verticalAlignment = Alignment.CenterVertically
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = CircleShape,
+            color = colors.bottomBarBackground,
+            shadowElevation = if (colors.isDark) 8.dp else 6.dp
         ) {
-            MainTab.entries.forEach { tab ->
-                val selected = tab == selectedTab
-                val icon = when (tab) {
-                    MainTab.CODE -> if (selected) Icons.Rounded.AutoAwesome else Icons.Outlined.AutoAwesome
-                    MainTab.TODAY -> if (selected) Icons.Rounded.Checklist else Icons.Outlined.Checklist
-                    MainTab.MEMORY -> if (selected) Icons.Rounded.Psychology else Icons.Outlined.Psychology
-                    MainTab.FILES -> if (selected) Icons.Rounded.Description else Icons.Outlined.Description
-                }
-                val tint = if (selected) colors.accent else colors.textSecondary
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(16.dp))
-                        .clickable(role = Role.Tab) { onTabSelected(tab) }
-                        .testTag("nav_tab_${tab.route}")
-                        .padding(vertical = 8.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    androidx.compose.material3.BadgedBox(
-                        badge = {
-                            if (tab == MainTab.TODAY && todayBadgeCount > 0) {
-                                androidx.compose.material3.Badge(
-                                    containerColor = colors.accent,
-                                    contentColor = colors.onAccent
-                                ) {
-                                    Text(if (todayBadgeCount > 99) "99+" else todayBadgeCount.toString())
-                                }
-                            }
-                        }
-                    ) {
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = tab.label,
-                            tint = tint,
-                            modifier = Modifier.size(22.dp)
-                        )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                MainTab.entries.forEach { tab ->
+                    val selected = tab == selectedTab
+                    val icon = when (tab) {
+                        MainTab.CODE -> if (selected) Icons.Rounded.GraphicEq else Icons.Outlined.GraphicEq
+                        MainTab.TODAY -> if (selected) Icons.Rounded.Schedule else Icons.Outlined.Schedule
+                        MainTab.MEMORY -> if (selected) Icons.Rounded.Memory else Icons.Outlined.Memory
+                        MainTab.FILES -> if (selected) Icons.Rounded.Description else Icons.Outlined.Description
                     }
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = tab.label,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = tint,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    val contentColor = if (selected) colors.onAccent else colors.textSecondary
+                    val pillBg = if (selected) colors.accent else Color.Transparent
+
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(CircleShape)
+                            .background(pillBg)
+                            .clickable(role = Role.Tab) { onTabSelected(tab) }
+                            .testTag("nav_tab_${tab.route}")
+                            .padding(vertical = 8.dp, horizontal = 4.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            BadgedBox(
+                                badge = {
+                                    if (tab == MainTab.TODAY && todayBadgeCount > 0) {
+                                        Badge(
+                                            containerColor = if (selected) colors.background else colors.alertCoral,
+                                            contentColor = if (selected) colors.textPrimary else Color(0xFF07110F)
+                                        ) {
+                                            Text(
+                                                text = if (todayBadgeCount > 99) "99+" else todayBadgeCount.toString(),
+                                                style = MaterialTheme.typography.labelSmall
+                                            )
+                                        }
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = tab.label,
+                                    tint = contentColor,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = tab.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = contentColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                 }
             }
         }

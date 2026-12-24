@@ -4,32 +4,36 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import kotlin.math.abs
 
-// Palette Nuit (sombre par défaut)
-val NuitBackground = Color(0xFF0E0C11)
-val NuitSurface = Color(0xFF16151B)
-val NuitSurfaceElevated = Color(0xFF1D1B24)
-val NuitBorder = Color(0xFF26252E)
-val NuitTextPrimary = Color(0xFFF2EFE8)
-val NuitTextSecondary = Color(0xFF8A8890)
-val NuitBottomBar = Color(0xFF0E0C11)
-val NuitSphereDot = Color(0xFFB7BDD8)
-val NuitSphereGold = Color(0xFFE5C668)
+// Palette Émeraude Sombre (par défaut)
+val NuitBackground = Color(0xFF07110F)
+val NuitSurface = Color(0xFF0F1C19)
+val NuitSurfaceElevated = Color(0xFF162823)
+val NuitBorder = Color(0xFF1E352F)
+val NuitTextPrimary = Color(0xFFEAF5F0)
+val NuitTextSecondary = Color(0xFF8CA69D)
+val NuitBottomBar = Color(0xFF0F1C19)
+val NuitAccent = Color(0xFF54E0A4)
+val NuitSphereDot = Color(0xFF54E0A4)
+val NuitSphereGold = Color(0xFF8CA69D)
 
-// Palette Lin (clair parchemin)
-val LinBackground = Color(0xFFFAF7F0)
-val LinSurface = Color(0xFFF2ECE0)
-val LinSurfaceElevated = Color(0xFFECE4D4)
-val LinBorder = Color(0xFFDDD4C2)
-val LinTextPrimary = Color(0xFF2A2118)
-val LinTextSecondary = Color(0xFF6B5F52)
-val LinBottomBar = Color(0xFFF6F1E6)
-val LinSphereDot = Color(0xFF565E7E)
-val LinSphereGold = Color(0xFFC2952C)
+// Palette Émeraude Clair
+val LinBackground = Color(0xFFF4F8F6)
+val LinSurface = Color(0xFFFFFFFF)
+val LinSurfaceElevated = Color(0xFFE9F2EE)
+val LinBorder = Color(0xFFD5E3DD)
+val LinTextPrimary = Color(0xFF0C1F19)
+val LinTextSecondary = Color(0xFF4F6B62)
+val LinBottomBar = Color(0xFFFFFFFF)
+val LinAccent = Color(0xFF0E8F62)
+val LinSphereDot = Color(0xFF0E8F62)
+val LinSphereGold = Color(0xFF4F6B62)
 
-// Sémantiques
-val StatusSuccess = Color(0xFF6CC17D)
-val StatusWarning = Color(0xFFE5B84B)
-val StatusError = Color(0xFFE07373)
+// Sémantiques Émeraude
+val AlertCoral = Color(0xFFFF7A66)
+val StatusSuccess = Color(0xFF54E0A4)
+val StatusSuccessLight = Color(0xFF0E8F62)
+val StatusWarning = Color(0xFFFFB866)
+val StatusError = AlertCoral
 
 data class AccentPreset(
     val id: String,
@@ -41,14 +45,14 @@ data class AccentPreset(
 )
 
 val AccentPresets = listOf(
-    AccentPreset("pervenche", "Pervenche", Color(0xFF8E93C9), 235f, 0.35f, 0.67f),
-    AccentPreset("ivoire", "Ivoire", Color(0xFFEAE3CE), 45f, 0.41f, 0.86f),
-    AccentPreset("ambre", "Ambre", Color(0xFFE5B84B), 42f, 0.75f, 0.60f),
-    AccentPreset("sauge", "Sauge", Color(0xFF6CC17D), 132f, 0.41f, 0.59f),
-    AccentPreset("ciel", "Ciel", Color(0xFF64B0E6), 205f, 0.73f, 0.65f),
-    AccentPreset("corail", "Corail", Color(0xFFDF7A82), 355f, 0.61f, 0.68f),
-    AccentPreset("cobalt", "Cobalt", Color(0xFF4A82DF), 217f, 0.70f, 0.58f),
-    AccentPreset("ardoise", "Ardoise", Color(0xFF8F8F96), 240f, 0.03f, 0.57f)
+    AccentPreset("emeraude", "Émeraude", Color(0xFF54E0A4), 154f, 0.69f, 0.60f),
+    AccentPreset("corail", "Corail", Color(0xFFFF7A66), 8f, 1.0f, 0.70f),
+    AccentPreset("lagon", "Lagon", Color(0xFF45D1C8), 176f, 0.60f, 0.55f),
+    AccentPreset("ambre", "Ambre", Color(0xFFFFB866), 32f, 1.0f, 0.70f),
+    AccentPreset("ciel", "Ciel", Color(0xFF64B8E6), 201f, 0.73f, 0.65f),
+    AccentPreset("sauge", "Sauge", Color(0xFF7AD69E), 143f, 0.53f, 0.66f),
+    AccentPreset("brume", "Brume", Color(0xFF8CA69D), 159f, 0.14f, 0.60f),
+    AccentPreset("cobalt", "Cobalt", Color(0xFF5A98E6), 213f, 0.73f, 0.63f)
 )
 
 /** Convertit HSL (H: 0..360, S: 0..1, L: 0..1) en Color Compose. */
@@ -77,7 +81,7 @@ fun hslToColor(hue: Float, saturation: Float, lightness: Float): Color {
 
 /** Retourne automatiquement un texte sombre ou clair pour un contraste optimal sur la couleur d'accent. */
 fun contrastTextFor(background: Color): Color {
-    return if (background.luminance() > 0.48f) Color(0xFF141318) else Color(0xFFFAF8F4)
+    return if (background.luminance() > 0.45f) Color(0xFF07110F) else Color(0xFFF4F8F6)
 }
 
 /** Les 6 nuances d'intensité pour une teinte et saturation données. */
