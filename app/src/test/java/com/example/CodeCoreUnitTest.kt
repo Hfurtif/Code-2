@@ -30,10 +30,21 @@ class CodeCoreUnitTest {
         assertTrue(CodeAccessibilityService.isSensitiveFieldHint("password"))
         assertTrue(CodeAccessibilityService.isSensitiveFieldHint("Entrez votre mot de passe"))
         assertTrue(CodeAccessibilityService.isSensitiveFieldHint("code PIN"))
+        assertTrue(CodeAccessibilityService.isSensitiveFieldHint("pin_code"))
+        assertTrue(CodeAccessibilityService.isSensitiveFieldHint("pinInput"))
+        assertTrue(CodeAccessibilityService.isSensitiveFieldHint("com.app.bank:id/pinInput"))
         assertTrue(CodeAccessibilityService.isSensitiveFieldHint("otp verification code"))
         assertTrue(CodeAccessibilityService.isSensitiveFieldHint("cvv security"))
         assertTrue(CodeAccessibilityService.isSensitiveFieldHint("numéro de carte bancaire"))
+        assertTrue(CodeAccessibilityService.isSensitiveFieldHint("card number"))
+        assertTrue(CodeAccessibilityService.isSensitiveFieldHint("cardNumber"))
 
+        // Pas de faux positifs sur sous-chaînes ni sur le nom de package
+        assertFalse(CodeAccessibilityService.isSensitiveFieldHint("spinner"))
+        assertFalse(CodeAccessibilityService.isSensitiveFieldHint("shopping_list"))
+        assertFalse(CodeAccessibilityService.isSensitiveFieldHint("com.pinterest"))
+        assertFalse(CodeAccessibilityService.isSensitiveFieldHint("com.pinterest:id/search_box"))
+        assertFalse(CodeAccessibilityService.isSensitiveFieldHint("com.pin.app:id/username"))
         assertFalse(CodeAccessibilityService.isSensitiveFieldHint("Rechercher un message"))
         assertFalse(CodeAccessibilityService.isSensitiveFieldHint("Prénom"))
     }
@@ -58,10 +69,17 @@ class CodeCoreUnitTest {
     @Test
     fun gestureConfirmation_matchesAllSensitiveKeywordsIncludingAccentsAndIds() {
         val sensitiveLabels = listOf(
+            // Anciens mots-clés
             "Envoyer", "send", "Publier maintenant", "Post",
             "Supprimer", "Delete item", "Acheter", "Buy now",
             "Payer", "Pay", "Confirmer", "Commander",
-            "Transférer", "Appeler", "Installer", "Désinstaller", "Autoriser"
+            "Transférer", "Appeler", "Installer", "Désinstaller", "Autoriser",
+            // Nouveaux mots-clés ajoutés
+            "Envoyez", "Envoi", "Publiez", "Partager", "Share",
+            "Submit", "Valider", "Confirm", "Order", "Purchase",
+            "Checkout", "Payez", "Paiement", "Payment", "Virement",
+            "Transfer", "Remove", "Effacer", "Install", "Uninstall",
+            "Allow", "Accepter", "Accept", "Call"
         )
         for (label in sensitiveLabels) {
             val check = CodeAccessibilityService.shouldConfirmGestureAction(
@@ -88,8 +106,11 @@ class CodeCoreUnitTest {
             ).requiresConfirmation
         )
 
-        // Pas de faux positifs sur des mots proches ou neutres
-        val safeLabels = listOf("Code postal", "Paysage", "Rechercher", "Annuler", "Paramètres", "Suivant")
+        // Pas de faux positifs sur des mots entiers proches ou neutres
+        val safeLabels = listOf(
+            "Code postal", "Paysage", "Rechercher", "Annuler",
+            "Paramètres", "Suivant", "Callback", "Border", "Halloween"
+        )
         for (label in safeLabels) {
             val check = CodeAccessibilityService.shouldConfirmGestureAction(
                 packageName = "com.example.neutral",
@@ -98,6 +119,58 @@ class CodeCoreUnitTest {
             )
             assertFalse("Unexpected confirmation for '$label'", check.requiresConfirmation)
         }
+    }
+
+    @Test
+    fun gestureConfirmation_missingTextFallsBackToCoordsAndRequiresConfirmation() {
+        // Texte introuvable + coordonnées sur un bouton « Envoyer » -> confirmation obligatoire
+        val resolved = CodeAccessibilityService.resolveSingleTarget(
+            query = "Bouton Introuvable",
+            x = 540f,
+            y = 1800f,
+            findByQuery = { null },
+            findAtCoords = { cx, cy -> if (cx == 540 && cy == 1800) "Envoyer" else null }
+        )
+        assertEquals("Envoyer", resolved)
+        val check = CodeAccessibilityService.shouldConfirmResolvedAction(
+            packageName = "com.example.neutral",
+            targetFound = resolved != null,
+            visibleTextAndDesc = resolved.orEmpty(),
+            allIdentifiersAndLabels = resolved.orEmpty()
+        )
+        assertTrue("Expected confirmation when query misses and coords hit 'Envoyer'", check.requiresConfirmation)
+
+        // Cible introuvable (écran illisible ou rien aux coordonnées) -> confirmation obligatoire
+        assertTrue(
+            CodeAccessibilityService.shouldConfirmResolvedAction(
+                packageName = "com.example.neutral",
+                targetFound = false,
+                visibleTextAndDesc = "",
+                allIdentifiersAndLabels = ""
+            ).requiresConfirmation
+        )
+    }
+
+    @Test
+    fun postConfirmationVerification_rejectsChangedAppOrTarget() {
+        val before = com.example.accessibility.ResolvedTargetInfo(
+            packageName = "com.whatsapp",
+            visibleTextAndDesc = "Envoyer",
+            allIdentifiersAndLabels = "Envoyer send_btn",
+            boundsKey = "800,1900,1040,2040",
+            fromFallbackCoordinates = true
+        )
+        val identical = before.copy()
+        val changedApp = before.copy(packageName = "com.revolut.revolut")
+        val changedLabel = before.copy(visibleTextAndDesc = "Supprimer", allIdentifiersAndLabels = "Supprimer delete_btn")
+        val changedBounds = before.copy(boundsKey = "100,1900,340,2040")
+
+        assertTrue(CodeAccessibilityService.isSameResolvedTarget("com.whatsapp", before, "com.whatsapp", identical))
+        assertFalse(CodeAccessibilityService.isSameResolvedTarget("com.whatsapp", before, "com.revolut.revolut", changedApp))
+        assertFalse(CodeAccessibilityService.isSameResolvedTarget("com.whatsapp", before, "com.whatsapp", changedLabel))
+        assertFalse(CodeAccessibilityService.isSameResolvedTarget("com.whatsapp", before, "com.whatsapp", changedBounds))
+        assertFalse(CodeAccessibilityService.isSameResolvedTarget("com.whatsapp", before, "com.whatsapp", null))
+        assertFalse(CodeAccessibilityService.isSameResolvedTarget("com.whatsapp", null, "com.whatsapp", identical))
     }
 
     @Test

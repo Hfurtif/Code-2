@@ -476,6 +476,89 @@ class CodeViewModel(application: Application) : AndroidViewModel(application) {
         toolName: String,
         args: JSONObject
     ): ToolResult {
+        val isScreenGesture = toolName == "tap" || toolName == "long_press" || toolName == "swipe"
+        if (isScreenGesture) {
+            val svc = CodeAccessibilityService.instance
+                ?: return ToolResult(
+                    toolName,
+                    false,
+                    "Accessibilité désactivée",
+                    "Activez « Contrôle de Code » dans Réglages > Contrôle du téléphone pour utiliser cette action.",
+                    missingPermission = "accessibility"
+                ).also { res ->
+                    repo.addMessage(convId, "action", "${res.summary}\n${res.detail}", modelUsed = toolName, actionStatus = "error")
+                    repo.logAction(toolName, res.summary, res.detail.take(400), "error")
+                }
+
+            val query = if (toolName == "swipe") "" else args.optString("text")
+            val x = if (toolName == "swipe") args.optDouble("x1", -1.0).toFloat() else args.optDouble("x", -1.0).toFloat()
+            val y = if (toolName == "swipe") args.optDouble("y1", -1.0).toFloat() else args.optDouble("y", -1.0).toFloat()
+            val x2 = if (toolName == "swipe") args.optDouble("x2", -1.0).toFloat() else -1f
+            val y2 = if (toolName == "swipe") args.optDouble("y2", -1.0).toFloat() else -1f
+
+            val initialTarget = withContext(Dispatchers.Main) {
+                svc.resolveActionTarget(toolName, query, x, y, x2, y2)
+            }
+            val activeTarget = if (initialTarget.check.requiresConfirmation) {
+                val actionFr = when (toolName) {
+                    "long_press" -> "l'appui long"
+                    "swipe" -> "le balayage"
+                    else -> "l'appui"
+                }
+                val confirmation = PendingConfirmation(
+                    id = UUID.randomUUID().toString(),
+                    toolName = toolName,
+                    args = args,
+                    title = "Confirmer $actionFr",
+                    description = "${initialTarget.check.reasonFr}\nCible : ${initialTarget.check.targetSummary}",
+                    confirmLabel = "Confirmer"
+                )
+                val approved = requestUserConfirmation(confirmation, preferOverlay = true)
+                if (!approved) {
+                    val cancelled = ToolResult(
+                        toolName = toolName,
+                        ok = false,
+                        summary = "${confirmation.title} annulée",
+                        detail = "Action refusée par l'utilisateur ou délai de 30 s dépassé."
+                    )
+                    repo.addMessage(convId, "action", "${cancelled.summary}\n${cancelled.detail}", modelUsed = toolName, actionStatus = "cancelled")
+                    repo.logAction(toolName, cancelled.summary, cancelled.detail, "cancelled")
+                    return cancelled
+                }
+                val freshTarget = withContext(Dispatchers.Main) {
+                    svc.resolveActionTarget(toolName, query, x, y, x2, y2)
+                }
+                if (!CodeAccessibilityService.isSameActionTarget(initialTarget, freshTarget)) {
+                    val aborted = ToolResult(
+                        toolName = toolName,
+                        ok = false,
+                        summary = "${confirmation.title} annulée",
+                        detail = "L'application ou la cible a changé après la demande de confirmation."
+                    )
+                    repo.addMessage(convId, "action", "${aborted.summary}\n${aborted.detail}", modelUsed = toolName, actionStatus = "cancelled")
+                    repo.logAction(toolName, aborted.summary, aborted.detail, "cancelled")
+                    return aborted
+                }
+                freshTarget
+            } else {
+                initialTarget
+            }
+
+            val (ok, msg) = withContext(Dispatchers.Main) {
+                svc.executeResolvedAction(activeTarget)
+            }
+            val summary = when (toolName) {
+                "long_press" -> if (ok) "Appui long effectué" else "Échec appui long"
+                "swipe" -> if (ok) "Balayage effectué" else "Balayage échoué"
+                else -> if (ok) "Appui effectué" else "Appui échoué"
+            }
+            val result = ToolResult(toolName, ok, summary, msg)
+            val status = if (result.ok) "ok" else "error"
+            repo.addMessage(convId, "action", "${result.summary}\n${result.detail}", modelUsed = toolName, actionStatus = status)
+            repo.logAction(toolName, result.summary, result.detail.take(400), status)
+            return result
+        }
+
         val confirmation = withContext(Dispatchers.Main) {
             toolExecutor.checkConfirmationRequired(
                 toolName = toolName,
@@ -484,10 +567,9 @@ class CodeViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         if (confirmation != null) {
-            val isScreenGesture = toolName == "tap" || toolName == "long_press" || toolName == "swipe"
             val approved = requestUserConfirmation(
                 confirmation = confirmation,
-                preferOverlay = isScreenGesture || _agentStatus.value.isActive
+                preferOverlay = _agentStatus.value.isActive
             )
             if (!approved) {
                 val cancelled = ToolResult(

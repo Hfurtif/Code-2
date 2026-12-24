@@ -79,48 +79,65 @@ class CodeAccessibilityService : AccessibilityService() {
     }
 
     fun tapByQuery(query: String, x: Float = -1f, y: Float = -1f): Pair<Boolean, String> {
-        val root = rootInActiveWindow
-        if (root != null && query.isNotBlank()) {
-            val node = findNode(root, query.trim(), needClickable = false)
-            if (node != null) {
-                if (isSensitiveNode(node)) return false to "Refus de toucher un champ sensible."
-                val target = findClickableAncestor(node) ?: node
-                if (target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-                    return true to "Appuyé sur « $query »."
-                }
-                val r = Rect()
-                target.getBoundsInScreen(r)
-                val dispatched = dispatchTapGesture(r.centerX().toFloat(), r.centerY().toFloat())
-                return dispatched to if (dispatched) "Touché aux coordonnées de « $query »." else "Impossible de simuler l'appui."
-            }
-        }
-        if (x >= 0f && y >= 0f) {
-            val ok = dispatchTapGesture(x, y)
-            return ok to if (ok) "Touché en (${x.toInt()}, ${y.toInt()})." else "Échec du geste d'appui."
-        }
-        return false to "Élément « $query » introuvable à l'écran."
+        val resolved = resolveActionTarget("tap", query, x, y)
+        return executeResolvedAction(resolved)
     }
 
     fun longPressByQuery(query: String, x: Float = -1f, y: Float = -1f): Pair<Boolean, String> {
-        val root = rootInActiveWindow
-        if (root != null && query.isNotBlank()) {
-            val node = findNode(root, query.trim(), needClickable = false)
-            if (node != null) {
-                if (isSensitiveNode(node)) return false to "Refus d'appui long sur un champ sensible."
-                if (node.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK)) {
-                    return true to "Appui long sur « $query »."
+        val resolved = resolveActionTarget("long_press", query, x, y)
+        return executeResolvedAction(resolved)
+    }
+
+    fun executeResolvedAction(resolved: ResolvedActionTarget, durationMs: Long = 320L): Pair<Boolean, String> {
+        return when (resolved.action) {
+            "tap" -> {
+                val node = resolved.node
+                if (node != null) {
+                    if (isSensitiveNode(node)) return false to "Refus de toucher un champ sensible."
+                    val target = findClickableAncestor(node) ?: node
+                    if (target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                        val label = resolved.query.ifBlank { resolved.check.targetSummary }
+                        return true to "Appuyé sur « $label »."
+                    }
+                    val r = Rect()
+                    target.getBoundsInScreen(r)
+                    val dispatched = dispatchTapGesture(r.centerX().toFloat(), r.centerY().toFloat())
+                    return dispatched to if (dispatched) "Touché sur la cible résolue." else "Impossible de simuler l'appui."
                 }
-                val r = Rect()
-                node.getBoundsInScreen(r)
-                val ok = dispatchTapGesture(r.centerX().toFloat(), r.centerY().toFloat(), 700L)
-                return ok to if (ok) "Appui long simulé sur « $query »." else "Échec de l'appui long."
+                if (resolved.x >= 0f && resolved.y >= 0f) {
+                    val ok = dispatchTapGesture(resolved.x, resolved.y)
+                    return ok to if (ok) "Touché en (${resolved.x.toInt()}, ${resolved.y.toInt()})." else "Échec du geste d'appui."
+                }
+                false to "Élément « ${resolved.query} » introuvable à l'écran."
             }
+            "long_press" -> {
+                val node = resolved.node
+                if (node != null) {
+                    if (isSensitiveNode(node)) return false to "Refus d'appui long sur un champ sensible."
+                    if (node.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK)) {
+                        val label = resolved.query.ifBlank { resolved.check.targetSummary }
+                        return true to "Appui long sur « $label »."
+                    }
+                    val r = Rect()
+                    node.getBoundsInScreen(r)
+                    val ok = dispatchTapGesture(r.centerX().toFloat(), r.centerY().toFloat(), 700L)
+                    return ok to if (ok) "Appui long simulé sur la cible résolue." else "Échec de l'appui long."
+                }
+                if (resolved.x >= 0f && resolved.y >= 0f) {
+                    val ok = dispatchTapGesture(resolved.x, resolved.y, 700L)
+                    return ok to if (ok) "Appui long en (${resolved.x.toInt()}, ${resolved.y.toInt()})." else "Échec du geste."
+                }
+                false to "Élément « ${resolved.query} » introuvable."
+            }
+            "swipe" -> {
+                if (resolved.x >= 0f && resolved.y >= 0f && resolved.x2 >= 0f && resolved.y2 >= 0f) {
+                    swipe(resolved.x, resolved.y, resolved.x2, resolved.y2, durationMs)
+                } else {
+                    false to "Coordonnées de balayage invalides."
+                }
+            }
+            else -> false to "Action inconnue : ${resolved.action}."
         }
-        if (x >= 0f && y >= 0f) {
-            val ok = dispatchTapGesture(x, y, 700L)
-            return ok to if (ok) "Appui long en (${x.toInt()}, ${y.toInt()})." else "Échec du geste."
-        }
-        return false to "Élément « $query » introuvable."
     }
 
     fun typeText(text: String, targetQuery: String = ""): Pair<Boolean, String> {
@@ -301,7 +318,133 @@ class CodeAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * Identifie l'élément réellement visé par tap / long_press / swipe (y compris via coordonnées),
+     * Résout la cible UNE SEULE FOIS (texte, sinon coordonnées) puis inspecte
+     * ce même élément (enfants et parents). Si la cible reste inconnue
+     * (écran illisible ou aucun élément aux coordonnées), exige confirmation.
+     */
+    fun resolveActionTarget(
+        action: String,
+        query: String = "",
+        x: Float = -1f,
+        y: Float = -1f,
+        x2: Float = -1f,
+        y2: Float = -1f
+    ): ResolvedActionTarget {
+        val root = rootInActiveWindow
+        if (root == null) {
+            val fallbackCheck = shouldConfirmResolvedAction(
+                packageName = "",
+                targetFound = false,
+                visibleTextAndDesc = query.trim(),
+                allIdentifiersAndLabels = query.trim()
+            )
+            return ResolvedActionTarget(
+                action = action,
+                query = query,
+                x = x,
+                y = y,
+                x2 = x2,
+                y2 = y2,
+                packageName = "",
+                node = null,
+                endNode = null,
+                info = null,
+                endInfo = null,
+                check = fallbackCheck.copy(
+                    targetSummary = query.trim().ifBlank {
+                        if (x >= 0f && y >= 0f) "Coordonnées (${x.toInt()}, ${y.toInt()})" else action
+                    }
+                )
+            )
+        }
+
+        val pkg = root.packageName?.toString().orEmpty()
+        val matchedNode: AccessibilityNodeInfo?
+        val endNode: AccessibilityNodeInfo?
+        val usedFallbackCoords: Boolean
+
+        if (action == "swipe") {
+            matchedNode = if (x >= 0f && y >= 0f) findSmallestNodeAt(root, x.toInt(), y.toInt()) else null
+            endNode = if (x2 >= 0f && y2 >= 0f) findSmallestNodeAt(root, x2.toInt(), y2.toInt()) else null
+            usedFallbackCoords = false
+        } else {
+            var fellBackToCoords = false
+            matchedNode = resolveSingleTarget(
+                query = query,
+                x = x,
+                y = y,
+                findByQuery = { q -> findNode(root, q, needClickable = false) },
+                findAtCoords = { cx, cy ->
+                    fellBackToCoords = true
+                    findSmallestNodeAt(root, cx, cy)
+                }
+            )
+            usedFallbackCoords = fellBackToCoords
+            endNode = null
+        }
+
+        val visibleLabels = mutableListOf<String>()
+        val keywordSources = mutableListOf<String>()
+        if (matchedNode != null) {
+            collectNodeFamilyLabels(matchedNode, visibleLabels, keywordSources)
+        }
+        if (endNode != null && endNode !== matchedNode) {
+            collectNodeFamilyLabels(endNode, visibleLabels, keywordSources)
+        }
+
+        val targetFound = matchedNode != null || endNode != null
+        val visibleJoined = visibleLabels.joinToString(" ")
+        val keywordsJoined = keywordSources.joinToString(" ")
+        val check = shouldConfirmResolvedAction(
+            packageName = pkg,
+            targetFound = targetFound,
+            visibleTextAndDesc = visibleJoined,
+            allIdentifiersAndLabels = keywordsJoined
+        )
+        val summary = visibleLabels.firstOrNull { it.isNotBlank() }?.take(60)
+            ?: if (x >= 0f && y >= 0f) "Élément sans libellé (${x.toInt()}, ${y.toInt()})"
+            else query.trim().ifBlank { "Élément inconnu" }
+
+        val info = matchedNode?.let { buildTargetInfo(pkg, it, usedFallbackCoords) }
+        val endInfo = endNode?.let { buildTargetInfo(pkg, it, usedFallbackCoords = false) }
+
+        return ResolvedActionTarget(
+            action = action,
+            query = query,
+            x = x,
+            y = y,
+            x2 = x2,
+            y2 = y2,
+            packageName = pkg,
+            node = matchedNode,
+            endNode = endNode,
+            info = info,
+            endInfo = endInfo,
+            check = check.copy(targetSummary = summary)
+        )
+    }
+
+    private fun buildTargetInfo(
+        packageName: String,
+        node: AccessibilityNodeInfo,
+        usedFallbackCoords: Boolean
+    ): ResolvedTargetInfo {
+        val visibleLabels = mutableListOf<String>()
+        val keywordSources = mutableListOf<String>()
+        collectNodeFamilyLabels(node, visibleLabels, keywordSources)
+        val rect = Rect()
+        node.getBoundsInScreen(rect)
+        return ResolvedTargetInfo(
+            packageName = packageName,
+            visibleTextAndDesc = visibleLabels.joinToString(" "),
+            allIdentifiersAndLabels = keywordSources.joinToString(" "),
+            boundsKey = "${rect.left},${rect.top},${rect.right},${rect.bottom}",
+            fromFallbackCoordinates = usedFallbackCoords
+        )
+    }
+
+    /**
+     * Identifie l'élément réellement visé par tap / long_press / swipe (texte, sinon coordonnées),
      * inspecte ses parents et ses enfants, puis décide si une confirmation explicite est requise.
      */
     fun inspectActionTarget(
@@ -312,51 +455,7 @@ class CodeAccessibilityService : AccessibilityService() {
         x2: Float = -1f,
         y2: Float = -1f
     ): SensitiveActionCheck {
-        val root = rootInActiveWindow ?: return if (query.isNotBlank()) {
-            shouldConfirmGestureAction(
-                packageName = "",
-                visibleTextAndDesc = query.trim(),
-                allIdentifiersAndLabels = query.trim()
-            )
-        } else {
-            SensitiveActionCheck(
-                requiresConfirmation = false,
-                reasonFr = "",
-                targetSummary = action
-            )
-        }
-        val pkg = root.packageName?.toString().orEmpty()
-        val matchedNode = when {
-            query.isNotBlank() -> findNode(root, query.trim(), needClickable = false)
-            x >= 0f && y >= 0f -> findSmallestNodeAt(root, x.toInt(), y.toInt())
-            else -> null
-        }
-        val endNode = if (action == "swipe" && x2 >= 0f && y2 >= 0f) {
-            findSmallestNodeAt(root, x2.toInt(), y2.toInt())
-        } else null
-
-        val visibleLabels = mutableListOf<String>()
-        val keywordSources = mutableListOf<String>()
-        if (query.isNotBlank()) {
-            visibleLabels.add(query.trim())
-            keywordSources.add(query.trim())
-        }
-        if (matchedNode != null) {
-            collectNodeFamilyLabels(matchedNode, visibleLabels, keywordSources)
-        }
-        if (endNode != null && endNode !== matchedNode) {
-            collectNodeFamilyLabels(endNode, visibleLabels, keywordSources)
-        }
-
-        val check = shouldConfirmGestureAction(
-            packageName = pkg,
-            visibleTextAndDesc = visibleLabels.joinToString(" "),
-            allIdentifiersAndLabels = keywordSources.joinToString(" ")
-        )
-        val summary = visibleLabels.firstOrNull { it.isNotBlank() }?.take(60)
-            ?: if (x >= 0f && y >= 0f) "Élément sans libellé (${x.toInt()}, ${y.toInt()})"
-            else "Élément sans libellé"
-        return check.copy(targetSummary = summary)
+        return resolveActionTarget(action, query, x, y, x2, y2).check
     }
 
     private fun collectNodeFamilyLabels(
@@ -454,35 +553,57 @@ class CodeAccessibilityService : AccessibilityService() {
         fun isSensitiveNode(node: AccessibilityNodeInfo): Boolean {
             if (node.isPassword) return true
             val hint = node.hintText?.toString().orEmpty()
-            val id = node.viewIdResourceName.orEmpty()
+            val id = stripPackageFromResourceId(node.viewIdResourceName.orEmpty())
             val desc = node.contentDescription?.toString().orEmpty()
             return isSensitiveFieldHint("$hint $id $desc")
         }
 
-        /** Règle testable : bloque les mots de passe, codes PIN, codes SMS/OTP et cartes bancaires. */
-        fun isSensitiveFieldHint(combined: String): Boolean {
-            val lower = combined.lowercase(Locale.ROOT)
-            val keywords = listOf(
-                "password", "mot de passe", "passwd", "pin", "code secret",
-                "otp", "verification code", "code sms", "card number",
-                "numéro de carte", "cvv", "cvc", "iban"
-            )
-            return keywords.any { lower.contains(it) }
+        /** Retire le préfixe de package (`com.exemple:id/champ` -> `champ`). */
+        internal fun stripPackageFromResourceId(raw: String): String {
+            return raw.replace(Regex("\\S*:id/"), "")
         }
 
-        private val SENSITIVE_ACTION_KEYWORDS = listOf(
-            "envoyer", "send",
-            "publier", "post",
-            "supprimer", "delete",
-            "acheter", "buy",
-            "payer", "pay",
-            "confirmer",
-            "commander",
-            "transferer",
-            "appeler",
-            "installer",
-            "desinstaller",
-            "autoriser"
+        private val SENSITIVE_FIELD_SINGLE_WORDS = setOf(
+            "password", "passwd", "pin", "otp", "cvv", "cvc", "iban"
+        )
+
+        private val SENSITIVE_FIELD_PHRASES = listOf(
+            "mot de passe",
+            "code secret",
+            "verification code",
+            "code sms",
+            "card number",
+            "numero de carte"
+        )
+
+        /**
+         * Règle testable : bloque les mots de passe, codes PIN, codes SMS/OTP et cartes bancaires
+         * par mots entiers (sans préfixe de package, découpe camelCase et snake_case).
+         */
+        fun isSensitiveFieldHint(combined: String): Boolean {
+            val withoutPkg = stripPackageFromResourceId(combined)
+            val tokenized = tokenizeForActionCheck(withoutPkg)
+            if (tokenized.isEmpty()) return false
+            val wordSet = tokenized.split(' ').toSet()
+            if (SENSITIVE_FIELD_SINGLE_WORDS.any { it in wordSet }) return true
+            val padded = " $tokenized "
+            return SENSITIVE_FIELD_PHRASES.any { phrase -> padded.contains(" $phrase ") }
+        }
+
+        val SENSITIVE_ACTION_KEYWORDS = listOf(
+            "envoyer", "envoyez", "envoi", "send",
+            "publier", "publiez", "post",
+            "partager", "share",
+            "supprimer", "delete", "remove", "effacer",
+            "acheter", "buy", "purchase", "checkout",
+            "payer", "payez", "pay", "paiement", "payment",
+            "confirmer", "confirm", "valider", "submit",
+            "commander", "order",
+            "transferer", "transfer", "virement",
+            "appeler", "call",
+            "installer", "install",
+            "desinstaller", "uninstall",
+            "autoriser", "allow", "accepter", "accept"
         )
 
         private val HIGH_RISK_PACKAGE_HINTS = listOf(
@@ -502,7 +623,9 @@ class CodeAccessibilityService : AccessibilityService() {
 
         /** Normalise un texte ou identifiant (camelCase séparé, séparateurs -> espaces, sans accents, minuscules). */
         internal fun tokenizeForActionCheck(raw: String): String {
-            val splitCamel = raw.replace(Regex("([a-z])([A-Z])"), "$1 $2")
+            val splitCamel = raw
+                .replace(Regex("([a-z0-9])([A-Z])"), "$1 $2")
+                .replace(Regex("([A-Z]+)([A-Z][a-z])"), "$1 $2")
             val normalized = java.text.Normalizer.normalize(splitCamel, java.text.Normalizer.Form.NFD)
                 .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
                 .lowercase(Locale.ROOT)
@@ -514,6 +637,83 @@ class CodeAccessibilityService : AccessibilityService() {
             val normalizedPkg = packageName.lowercase(Locale.ROOT)
             if (normalizedPkg.isBlank()) return false
             return HIGH_RISK_PACKAGE_HINTS.any { normalizedPkg.contains(it) }
+        }
+
+        /**
+         * Résout une seule cible : par texte si trouvé, sinon par coordonnées.
+         * Utilisé de manière identique pour l'inspection et l'exécution.
+         */
+        fun <T> resolveSingleTarget(
+            query: String,
+            x: Float,
+            y: Float,
+            findByQuery: (String) -> T?,
+            findAtCoords: (Int, Int) -> T?
+        ): T? {
+            if (query.isNotBlank()) {
+                val byText = findByQuery(query.trim())
+                if (byText != null) return byText
+            }
+            if (x >= 0f && y >= 0f) {
+                return findAtCoords(x.toInt(), y.toInt())
+            }
+            return null
+        }
+
+        /**
+         * Règle testable complète de confirmation :
+         * - Exige confirmation si la cible est inconnue (écran illisible ou rien aux coordonnées).
+         * - Exige confirmation si un mot-clé sensible est présent dans le texte/desc/id (mots entiers).
+         * - Exige confirmation si l'élément n'a aucun libellé visible dans une app sensible.
+         */
+        fun shouldConfirmResolvedAction(
+            packageName: String,
+            targetFound: Boolean,
+            visibleTextAndDesc: String,
+            allIdentifiersAndLabels: String
+        ): SensitiveActionCheck {
+            if (!targetFound) {
+                val label = visibleTextAndDesc.trim().take(60).ifBlank { "Cible inconnue" }
+                return SensitiveActionCheck(
+                    requiresConfirmation = true,
+                    reasonFr = "Cible inconnue (écran illisible ou aucun élément trouvé à cet endroit).",
+                    targetSummary = label
+                )
+            }
+            return shouldConfirmGestureAction(
+                packageName = packageName,
+                visibleTextAndDesc = visibleTextAndDesc,
+                allIdentifiersAndLabels = allIdentifiersAndLabels
+            )
+        }
+
+        /**
+         * Vérifie après confirmation que l'application et la cible résolue sont exactement les mêmes.
+         */
+        fun isSameResolvedTarget(
+            beforePkg: String,
+            beforeInfo: ResolvedTargetInfo?,
+            afterPkg: String,
+            afterInfo: ResolvedTargetInfo?
+        ): Boolean {
+            if (beforePkg != afterPkg) return false
+            if (beforeInfo == null || afterInfo == null) {
+                return beforeInfo == null && afterInfo == null
+            }
+            return beforeInfo.packageName == afterInfo.packageName &&
+                beforeInfo.boundsKey == afterInfo.boundsKey &&
+                beforeInfo.visibleTextAndDesc == afterInfo.visibleTextAndDesc &&
+                beforeInfo.allIdentifiersAndLabels == afterInfo.allIdentifiersAndLabels
+        }
+
+        fun isSameActionTarget(
+            before: ResolvedActionTarget,
+            after: ResolvedActionTarget
+        ): Boolean {
+            if (!isSameResolvedTarget(before.packageName, before.info, after.packageName, after.info)) {
+                return false
+            }
+            return isSameResolvedTarget(before.packageName, before.endInfo, after.packageName, after.endInfo)
         }
 
         /**
@@ -562,5 +762,28 @@ data class SensitiveActionCheck(
     val requiresConfirmation: Boolean,
     val reasonFr: String,
     val targetSummary: String
+)
+
+data class ResolvedTargetInfo(
+    val packageName: String,
+    val visibleTextAndDesc: String,
+    val allIdentifiersAndLabels: String,
+    val boundsKey: String,
+    val fromFallbackCoordinates: Boolean
+)
+
+data class ResolvedActionTarget(
+    val action: String,
+    val query: String,
+    val x: Float,
+    val y: Float,
+    val x2: Float,
+    val y2: Float,
+    val packageName: String,
+    val node: AccessibilityNodeInfo?,
+    val endNode: AccessibilityNodeInfo?,
+    val info: ResolvedTargetInfo?,
+    val endInfo: ResolvedTargetInfo?,
+    val check: SensitiveActionCheck
 )
 

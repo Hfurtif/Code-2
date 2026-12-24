@@ -108,23 +108,24 @@ class AgentRunner(private val context: Context) {
                     return@withContext AgentRunResult(false, step, reason.ifBlank { "Arrêt demandé par l'agent." })
                 }
 
-                // Vérification obligatoire avant tout tap, long_press ou swipe
-                if (action == "tap" || action == "long_press" || action == "swipe") {
-                    val check = withContext(Dispatchers.Main) {
-                        service.inspectActionTarget(
-                            action = action,
-                            query = decision.optString("text"),
-                            x = decision.optDouble("x", decision.optDouble("x1", -1.0)).toFloat(),
-                            y = decision.optDouble("y", decision.optDouble("y1", -1.0)).toFloat(),
-                            x2 = decision.optDouble("x2", -1.0).toFloat(),
-                            y2 = decision.optDouble("y2", -1.0).toFloat()
-                        )
+                // Résolution unique, confirmation et revérification avant tout tap, long_press ou swipe
+                val isGestureAction = action == "tap" || action == "long_press" || action == "swipe"
+                var verifiedTarget: ResolvedActionTarget? = null
+                if (isGestureAction) {
+                    val query = if (action == "swipe") "" else decision.optString("text")
+                    val x = if (action == "swipe") decision.optDouble("x1", -1.0).toFloat() else decision.optDouble("x", -1.0).toFloat()
+                    val y = if (action == "swipe") decision.optDouble("y1", -1.0).toFloat() else decision.optDouble("y", -1.0).toFloat()
+                    val x2 = if (action == "swipe") decision.optDouble("x2", -1.0).toFloat() else -1f
+                    val y2 = if (action == "swipe") decision.optDouble("y2", -1.0).toFloat() else -1f
+
+                    val initialTarget = withContext(Dispatchers.Main) {
+                        service.resolveActionTarget(action, query, x, y, x2, y2)
                     }
-                    if (check.requiresConfirmation) {
+                    if (initialTarget.check.requiresConfirmation) {
                         val approved = AgentOverlayService.requestConfirmation(
                             context = context,
                             title = "Confirmer « $action » ?",
-                            description = "${check.reasonFr}\nCible : ${check.targetSummary}\n(Annulation auto dans 30 s)",
+                            description = "${initialTarget.check.reasonFr}\nCible : ${initialTarget.check.targetSummary}\n(Annulation auto dans 30 s)",
                             timeoutMs = AgentOverlayService.CONFIRMATION_TIMEOUT_MS
                         )
                         if (cancelled) {
@@ -138,27 +139,28 @@ class AgentRunner(private val context: Context) {
                                 "Action « $action » annulée (confirmation refusée ou délai de 30 s dépassé)."
                             )
                         }
+                        val freshTarget = withContext(Dispatchers.Main) {
+                            service.resolveActionTarget(action, query, x, y, x2, y2)
+                        }
+                        if (!CodeAccessibilityService.isSameActionTarget(initialTarget, freshTarget)) {
+                            historyLog.add("Étape $step: $action annulé (application ou cible modifiée après confirmation).")
+                            return@withContext AgentRunResult(
+                                false,
+                                step - 1,
+                                "Action « $action » annulée : l'application ou la cible a changé après la confirmation."
+                            )
+                        }
+                        verifiedTarget = freshTarget
+                    } else {
+                        verifiedTarget = initialTarget
                     }
                 }
 
                 val (ok, detail) = withContext(Dispatchers.Main) {
                     when (action) {
-                        "tap" -> service.tapByQuery(
-                            decision.optString("text"),
-                            decision.optDouble("x", -1.0).toFloat(),
-                            decision.optDouble("y", -1.0).toFloat()
-                        )
-                        "long_press" -> service.longPressByQuery(
-                            decision.optString("text"),
-                            decision.optDouble("x", -1.0).toFloat(),
-                            decision.optDouble("y", -1.0).toFloat()
-                        )
-                        "swipe" -> service.swipe(
-                            decision.optDouble("x1", -1.0).toFloat(),
-                            decision.optDouble("y1", -1.0).toFloat(),
-                            decision.optDouble("x2", -1.0).toFloat(),
-                            decision.optDouble("y2", -1.0).toFloat()
-                        )
+                        "tap", "long_press", "swipe" -> {
+                            service.executeResolvedAction(verifiedTarget!!)
+                        }
                         "type_text" -> service.typeText(decision.optString("value"), decision.optString("text"))
                         "scroll" -> service.scrollDirection(decision.optString("direction", "down"))
                         "back" -> service.globalNav(AccessibilityService.GLOBAL_ACTION_BACK, "Retour")
