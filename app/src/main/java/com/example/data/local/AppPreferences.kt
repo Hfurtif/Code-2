@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.offline.BrainMode
 import com.example.ui.theme.AccentPresets
 import com.example.ui.theme.ThemeMode
 import kotlinx.coroutines.flow.Flow
@@ -58,7 +59,9 @@ data class UserPreferences(
     val weatherCity: String = "Paris",
     val antiEchoMode: Boolean = false,
     val voiceSilenceTimeoutMinutes: Int = DEFAULT_SILENCE_TIMEOUT_MINUTES,
-    val allowedAppPackages: Set<String> = emptySet()
+    val allowedAppPackages: Set<String> = emptySet(),
+    val brainMode: BrainMode = BrainMode.AUTO,
+    val offlineAllowMobileData: Boolean = false
 ) {
     companion object {
         const val PRIMARY_ASSISTANT_ID = "code_primary"
@@ -94,6 +97,8 @@ class AppPreferences(private val context: Context) {
         val ANTI_ECHO_MODE = booleanPreferencesKey("anti_echo_mode")
         val VOICE_SILENCE_TIMEOUT_MIN = intPreferencesKey("voice_silence_timeout_min")
         val ALLOWED_APP_PACKAGES = stringSetPreferencesKey("allowed_app_packages")
+        val BRAIN_MODE = stringPreferencesKey("brain_mode")
+        val OFFLINE_ALLOW_MOBILE_DATA = booleanPreferencesKey("offline_allow_mobile_data")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.dataStore.data.map { p ->
@@ -119,7 +124,9 @@ class AppPreferences(private val context: Context) {
             weatherCity = p[Keys.WEATHER_CITY]?.takeIf { it.isNotBlank() } ?: "Paris",
             antiEchoMode = p[Keys.ANTI_ECHO_MODE] ?: false,
             voiceSilenceTimeoutMinutes = p[Keys.VOICE_SILENCE_TIMEOUT_MIN] ?: UserPreferences.DEFAULT_SILENCE_TIMEOUT_MINUTES,
-            allowedAppPackages = p[Keys.ALLOWED_APP_PACKAGES] ?: emptySet()
+            allowedAppPackages = p[Keys.ALLOWED_APP_PACKAGES] ?: emptySet(),
+            brainMode = BrainMode.fromId(p[Keys.BRAIN_MODE] ?: BrainMode.AUTO.id),
+            offlineAllowMobileData = p[Keys.OFFLINE_ALLOW_MOBILE_DATA] ?: false
         )
     }
 
@@ -197,5 +204,13 @@ class AppPreferences(private val context: Context) {
             if (allowed) current.add(clean) else current.remove(clean)
             prefs[Keys.ALLOWED_APP_PACKAGES] = current
         }
+    }
+
+    suspend fun setBrainMode(mode: BrainMode) {
+        context.dataStore.edit { it[Keys.BRAIN_MODE] = mode.id }
+    }
+
+    suspend fun setOfflineAllowMobileData(allow: Boolean) {
+        context.dataStore.edit { it[Keys.OFFLINE_ALLOW_MOBILE_DATA] = allow }
     }
 }

@@ -90,6 +90,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.local.MicMode
 import com.example.data.local.db.MessageEntity
 import com.example.data.network.WebSource
+import com.example.offline.ActiveBrain
 import com.example.ui.AgentUiState
 import com.example.ui.VoiceUiState
 import com.example.ui.components.CodeCard
@@ -130,6 +131,7 @@ fun CodeHomeScreen(
     isSending: Boolean,
     sphereState: SphereState,
     voiceState: VoiceUiState,
+    activeBrain: ActiveBrain = ActiveBrain.ONLINE,
     onStartVoice: () -> Unit,
     onStopVoice: () -> Unit,
     onToggleMute: () -> Unit,
@@ -253,6 +255,28 @@ fun CodeHomeScreen(
                                 contentDescription = "Changer d'assistant",
                                 tint = colors.textSecondary,
                                 modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+                    val effectiveBrain = if (voiceState.isActive) voiceState.activeBrain else activeBrain
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = colors.surface,
+                        modifier = Modifier.testTag("home_brain_status_badge")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            StatusDot(
+                                color = if (effectiveBrain == ActiveBrain.ONLINE) colors.accent else colors.alertCoral
+                            )
+                            Text(
+                                text = effectiveBrain.labelFr,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (effectiveBrain == ActiveBrain.ONLINE) colors.textSecondary else colors.alertCoral,
+                                maxLines = 1
                             )
                         }
                     }

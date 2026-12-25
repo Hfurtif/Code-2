@@ -1,5 +1,6 @@
 package com.example.data.local.db
 
+import com.example.security.ActionLogSanitizer
 import kotlinx.coroutines.flow.Flow
 import java.util.UUID
 
@@ -126,17 +127,31 @@ class CodeRepository(private val db: CodeDatabase) {
 
     // --- Journal des actions ---
     suspend fun logAction(toolName: String, summary: String, detail: String, status: String) {
+        val sanitized = ActionLogSanitizer.sanitize(toolName, summary, detail, status)
         actionLogDao.insert(
             ActionLogEntity(
-                toolName = toolName,
-                summary = summary,
-                detail = detail,
-                status = status
+                toolName = sanitized.toolName,
+                summary = sanitized.summary,
+                detail = sanitized.detail,
+                status = sanitized.status
             )
         )
+        actionLogDao.deleteOlderThan(ActionLogSanitizer.retentionCutoffMillis())
+    }
+
+    suspend fun pruneExpiredActionLogs() {
+        actionLogDao.deleteOlderThan(ActionLogSanitizer.retentionCutoffMillis())
     }
 
     suspend fun clearActionLogs() = actionLogDao.clearAll()
+
+    suspend fun clearAllUserData() {
+        conversationDao.clearAll()
+        memoryDao.clearAll()
+        taskDao.clearAll()
+        noteDao.clearAll()
+        actionLogDao.clearAll()
+    }
 
     companion object {
         val VALID_CATEGORIES = listOf("Moi", "Famille", "Travail", "Projets", "Préférences")

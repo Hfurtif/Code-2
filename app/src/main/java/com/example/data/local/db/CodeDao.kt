@@ -44,6 +44,9 @@ interface ConversationDao {
 
     @Query("SELECT * FROM messages WHERE conversationId = :conversationId AND (role = 'user' OR role = 'model') ORDER BY timestamp ASC, id ASC")
     suspend fun getHistoryForApi(conversationId: String): List<MessageEntity>
+
+    @Query("DELETE FROM conversations")
+    suspend fun clearAll()
 }
 
 @Dao
@@ -86,6 +89,9 @@ interface TaskDao {
 
     @Query("DELETE FROM tasks WHERE id = :id")
     suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM tasks")
+    suspend fun clearAll()
 }
 
 @Dao
@@ -110,6 +116,9 @@ interface NoteDao {
 
     @Query("DELETE FROM notes WHERE id = :id")
     suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM notes")
+    suspend fun clearAll()
 }
 
 @Dao
@@ -119,6 +128,9 @@ interface ActionLogDao {
 
     @Insert
     suspend fun insert(log: ActionLogEntity)
+
+    @Query("DELETE FROM action_logs WHERE timestamp < :cutoffMillis")
+    suspend fun deleteOlderThan(cutoffMillis: Long)
 
     @Query("DELETE FROM action_logs")
     suspend fun clearAll()

@@ -40,7 +40,9 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.example.reminders.ReminderReceiver
+import com.example.offline.LocalLlmEngine
+import com.example.security.InternalLaunchBridge
+import com.example.security.TrustedLaunchDirective
 import com.example.ui.CodeViewModel
 import com.example.ui.MainTab
 import com.example.ui.SettingsRoute
@@ -57,32 +59,21 @@ import com.example.ui.screens.SettingsFlowScreen
 import com.example.ui.screens.TodayScreen
 import com.example.ui.theme.CodeAppTheme
 import com.example.ui.theme.CodeTheme
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
-
-data class LaunchDirective(
-    val launchVoice: Boolean = false,
-    val launchWrite: Boolean = false,
-    val openBrief: Boolean = false,
-    val nonce: Long = 0L
-)
 
 class MainActivity : ComponentActivity() {
-
-    private val _launchDirective = MutableStateFlow(LaunchDirective())
-    val launchDirective = _launchDirective.asStateFlow()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        consumeIntent(intent)
+        // Les Intents externes (dont ACTION_ASSIST / ACTION_VOICE_COMMAND) ouvrent uniquement
+        // l'application micro éteint : aucun extra externe n'est lu ni exécuté.
         setContent {
             val vm: CodeViewModel = viewModel()
-            val directive by launchDirective.collectAsStateWithLifecycle()
+            val directive by InternalLaunchBridge.directive.collectAsStateWithLifecycle()
             CodeApp(
                 vm = vm,
                 directive = directive,
-                onDirectiveHandled = { _launchDirective.value = LaunchDirective() }
+                onDirectiveHandled = { InternalLaunchBridge.consume() }
             )
         }
     }
@@ -90,22 +81,13 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        consumeIntent(intent)
+        // Aucun démarrage automatique du micro depuis un Intent externe.
     }
 
-    private fun consumeIntent(intent: Intent?) {
-        if (intent == null) return
-        val isAssist = intent.action == Intent.ACTION_ASSIST || intent.action == Intent.ACTION_VOICE_COMMAND
-        val voice = isAssist || intent.getBooleanExtra("extra_launch_voice", false)
-        val write = intent.getBooleanExtra("extra_launch_write", false)
-        val brief = intent.getBooleanExtra(ReminderReceiver.EXTRA_OPEN_BRIEF, false)
-        if (voice || write || brief) {
-            _launchDirective.value = LaunchDirective(
-                launchVoice = voice,
-                launchWrite = write,
-                openBrief = brief,
-                nonce = System.nanoTime()
-            )
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_UI_HIDDEN) {
+            LocalLlmEngine.unloadImmediatelyFromMemoryPressure()
         }
     }
 }
@@ -114,7 +96,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun CodeApp(
     vm: CodeViewModel,
-    directive: LaunchDirective,
+    directive: TrustedLaunchDirective,
     onDirectiveHandled: () -> Unit
 ) {
     val context = LocalContext.current
@@ -137,6 +119,8 @@ private fun CodeApp(
     val voiceState by vm.voiceState.collectAsStateWithLifecycle()
     val pendingConfirmation by vm.pendingConfirmation.collectAsStateWithLifecycle()
     val onboardingOverride by vm.showOnboardingOverride.collectAsStateWithLifecycle()
+    val activeBrain by vm.activeBrain.collectAsStateWithLifecycle()
+    val offlineDownloadState by vm.offlineDownloadState.collectAsStateWithLifecycle()
 
     var selectedTab by remember { mutableStateOf(MainTab.CODE) }
     var settingsRoute by remember { mutableStateOf<SettingsRoute?>(null) }
@@ -257,6 +241,15 @@ private fun CodeApp(
                     onSelectLanguage = vm::setAppLanguage,
                     onToggleAllowedApp = vm::setAppAllowed,
                     onClearActionLogs = vm::clearActionLogs,
+                    onWipeAllData = vm::wipeAllUserData,
+                    activeBrain = activeBrain,
+                    offlineDownloadState = offlineDownloadState,
+                    onRefreshOfflineState = vm::refreshOfflineState,
+                    onSelectBrainMode = vm::setBrainMode,
+                    onToggleOfflineMobileData = vm::setOfflineAllowMobileData,
+                    onStartOrResumeOfflineDownload = vm::startOrResumeOfflineDownload,
+                    onPauseOfflineDownload = vm::pauseOfflineDownload,
+                    onDeleteOfflineModel = vm::deleteOfflineModel,
                     onSaveGeminiKey = vm::saveGeminiKey,
                     onSaveTavilyKey = vm::saveTavilyKey,
                     onSaveFirecrawlKey = vm::saveFirecrawlKey,
@@ -315,6 +308,7 @@ private fun CodeApp(
                                         isSending = isSending,
                                         sphereState = sphereState,
                                         voiceState = voiceState,
+                                        activeBrain = activeBrain,
                                         onStartVoice = startVoiceWithPermissions,
                                         onStopVoice = vm::stopVoiceSession,
                                         onToggleMute = vm::toggleMute,

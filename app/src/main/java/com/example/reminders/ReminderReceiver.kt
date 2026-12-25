@@ -9,24 +9,38 @@ import android.content.Context
 import android.content.Intent
 import androidx.core.app.NotificationCompat
 import com.example.MainActivity
+import com.example.security.IntentDataValidator
+import com.example.security.InternalLaunchBridge
 import java.util.Calendar
 
 class ReminderReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
-        val title = intent.getStringExtra(EXTRA_TITLE) ?: "Rappel Code"
+        val title = IntentDataValidator.sanitizeTitle(intent.getStringExtra(EXTRA_TITLE))
         val isMorningBrief = intent.getBooleanExtra(EXTRA_IS_BRIEF, false)
+        val fallbackId = (System.currentTimeMillis() and 0xFFFFFF).toInt()
+        val notifId = IntentDataValidator.sanitizeNotifId(
+            intent.getIntExtra(EXTRA_NOTIF_ID, 0),
+            fallbackId
+        )
         ensureChannel(context)
 
-        val openIntent = PendingIntent.getActivity(
-            context,
-            intent.getIntExtra(EXTRA_NOTIF_ID, 0),
-            Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                if (isMorningBrief) putExtra(EXTRA_OPEN_BRIEF, true)
-            },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val openIntent = if (isMorningBrief) {
+            InternalLaunchBridge.buildPendingIntent(
+                context = context,
+                requestCode = notifId,
+                action = InternalLaunchBridge.ACTION_OPEN_BRIEF
+            )
+        } else {
+            PendingIntent.getActivity(
+                context,
+                notifId,
+                Intent(context, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        }
 
         val text = if (isMorningBrief) {
             "Touchez pour écouter votre brief du matin (agenda, météo, actus et tâches)."
@@ -44,12 +58,12 @@ class ReminderReceiver : BroadcastReceiver() {
             .build()
 
         val manager = context.getSystemService(NotificationManager::class.java)
-        manager?.notify(intent.getIntExtra(EXTRA_NOTIF_ID, (System.currentTimeMillis() and 0xFFFFFF).toInt()), notification)
+        manager?.notify(notifId, notification)
 
         // Si c'est le brief quotidien, reprogrammer pour le lendemain
         if (isMorningBrief) {
-            val hour = intent.getIntExtra(EXTRA_HOUR, 7)
-            val minute = intent.getIntExtra(EXTRA_MINUTE, 30)
+            val hour = IntentDataValidator.sanitizeHour(intent.getIntExtra(EXTRA_HOUR, 7))
+            val minute = IntentDataValidator.sanitizeMinute(intent.getIntExtra(EXTRA_MINUTE, 30))
             ReminderScheduler.scheduleMorningBrief(context, hour, minute)
         }
     }

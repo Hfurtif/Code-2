@@ -28,6 +28,7 @@ import androidx.compose.material.icons.outlined.AccessibilityNew
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
@@ -74,6 +75,9 @@ import com.example.data.local.UserPreferences
 import com.example.data.local.db.ActionLogEntity
 import com.example.data.local.db.AssistantEntity
 import com.example.data.security.ApiKeyStore
+import com.example.offline.ActiveBrain
+import com.example.offline.BrainMode
+import com.example.offline.OfflineDownloadState
 import com.example.ui.KeyTestState
 import com.example.ui.SettingsRoute
 import com.example.ui.components.CodeCard
@@ -112,6 +116,15 @@ fun SettingsFlowScreen(
     onSelectLanguage: (AppLanguage) -> Unit,
     onToggleAllowedApp: (String, Boolean) -> Unit = { _, _ -> },
     onClearActionLogs: () -> Unit = {},
+    onWipeAllData: () -> Unit = {},
+    activeBrain: ActiveBrain = ActiveBrain.ONLINE,
+    offlineDownloadState: OfflineDownloadState = OfflineDownloadState(),
+    onRefreshOfflineState: () -> Unit = {},
+    onSelectBrainMode: (BrainMode) -> Unit = {},
+    onToggleOfflineMobileData: (Boolean) -> Unit = {},
+    onStartOrResumeOfflineDownload: () -> Unit = {},
+    onPauseOfflineDownload: () -> Unit = {},
+    onDeleteOfflineModel: () -> Unit = {},
     onSaveGeminiKey: (String) -> Unit,
     onSaveTavilyKey: (String) -> Unit,
     onSaveFirecrawlKey: (String) -> Unit,
@@ -128,6 +141,7 @@ fun SettingsFlowScreen(
             preferences = preferences,
             activeAssistant = assistants.firstOrNull { it.id == preferences.activeAssistantId } ?: assistants.firstOrNull(),
             keyStatus = keyStatus,
+            activeBrain = activeBrain,
             onNavigate = onNavigate,
             onSaveName = onSaveName,
             onRelaunchOnboarding = onRelaunchOnboarding,
@@ -182,6 +196,19 @@ fun SettingsFlowScreen(
             onToggleApp = onToggleAllowedApp,
             onBack = { onNavigate(SettingsRoute.Root) }
         )
+        SettingsRoute.OfflineMode -> OfflineModeScreen(
+            brainMode = preferences.brainMode,
+            activeBrain = activeBrain,
+            allowMobileData = preferences.offlineAllowMobileData,
+            downloadState = offlineDownloadState,
+            onRefresh = onRefreshOfflineState,
+            onSelectBrainMode = onSelectBrainMode,
+            onToggleMobileData = onToggleOfflineMobileData,
+            onStartOrResume = onStartOrResumeOfflineDownload,
+            onPause = onPauseOfflineDownload,
+            onDeleteModel = onDeleteOfflineModel,
+            onBack = { onNavigate(SettingsRoute.Root) }
+        )
         SettingsRoute.ApiKeys -> ApiKeysScreen(
             keyStatus = keyStatus,
             keyTestState = keyTestState,
@@ -196,7 +223,10 @@ fun SettingsFlowScreen(
             onSave = onSaveModels,
             onBack = { onNavigate(SettingsRoute.Root) }
         )
-        SettingsRoute.Privacy -> PrivacyScreen(onBack = { onNavigate(SettingsRoute.Root) })
+        SettingsRoute.Privacy -> PrivacyScreen(
+            onWipeAllData = onWipeAllData,
+            onBack = { onNavigate(SettingsRoute.Root) }
+        )
     }
 }
 
@@ -253,6 +283,7 @@ private fun SettingsRootScreen(
     preferences: UserPreferences,
     activeAssistant: AssistantEntity?,
     keyStatus: ApiKeyStore.KeyStoreStatus,
+    activeBrain: ActiveBrain,
     onNavigate: (SettingsRoute) -> Unit,
     onSaveName: (String) -> Unit,
     onRelaunchOnboarding: () -> Unit,
@@ -367,6 +398,13 @@ private fun SettingsRootScreen(
                     value = if (keyStatus.hasGeminiKey) keyStatus.maskedGeminiKey else "Non configurée",
                     onClick = { onNavigate(SettingsRoute.ApiKeys) },
                     testTag = "settings_row_key"
+                )
+                CodeSettingsRow(
+                    icon = Icons.Outlined.CloudOff,
+                    label = "Mode hors ligne",
+                    value = "${preferences.brainMode.label} · ${activeBrain.labelFr}",
+                    onClick = { onNavigate(SettingsRoute.OfflineMode) },
+                    testTag = "settings_row_offline_mode"
                 )
                 CodeSettingsRow(
                     icon = Icons.Outlined.Tune,
@@ -970,8 +1008,14 @@ private fun AdvancedModelsScreen(
 }
 
 @Composable
-private fun PrivacyScreen(onBack: () -> Unit) {
+private fun PrivacyScreen(
+    onWipeAllData: () -> Unit,
+    onBack: () -> Unit
+) {
     val colors = CodeTheme.colors
+    var showConfirmWipe by remember { mutableStateOf(false) }
+    var wipedNotice by remember { mutableStateOf(false) }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -985,6 +1029,7 @@ private fun PrivacyScreen(onBack: () -> Unit) {
                 .fillMaxWidth()
                 .widthIn(max = 580.dp)
                 .align(Alignment.CenterHorizontally)
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -992,7 +1037,7 @@ private fun PrivacyScreen(onBack: () -> Unit) {
                 Text("Ce qui reste sur votre téléphone", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    "• Votre clé API Gemini (chiffrée dans Android Keystore, sauvegarde cloud désactivée).\n• Vos conversations, assistants et préférences (stockés localement dans Room et DataStore).\n• Aucun serveur intermédiaire, aucun compte obligatoire.",
+                    "• Votre clé API Gemini (chiffrée dans Android Keystore, sauvegarde cloud désactivée).\n• Vos conversations, assistants et préférences (stockés localement dans Room et DataStore).\n• Le journal des actions ne conserve ni contenu d'écran, ni texte de message, ni numéro complet, et purge automatiquement les entrées de plus de 30 jours.\n• Aucun serveur intermédiaire, aucun compte obligatoire.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.textSecondary
                 )
@@ -1006,6 +1051,86 @@ private fun PrivacyScreen(onBack: () -> Unit) {
                     color = colors.textSecondary
                 )
             }
+            CodeCard {
+                Text("Suppression complète", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    "Supprime définitivement vos clés API, souvenirs, fichiers, tâches, conversations et le journal des actions.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textSecondary
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Button(
+                    onClick = { showConfirmWipe = true },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.alertCoral,
+                        contentColor = colors.background
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("privacy_wipe_all_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.DeleteOutline,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Effacer toutes mes données")
+                }
+                if (wipedNotice) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        "Toutes vos données locales ont été effacées.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.accent
+                    )
+                }
+            }
         }
+    }
+
+    if (showConfirmWipe) {
+        AlertDialog(
+            onDismissRequest = { showConfirmWipe = false },
+            containerColor = colors.surface,
+            title = {
+                Text(
+                    "Effacer toutes mes données ?",
+                    color = colors.textPrimary
+                )
+            },
+            text = {
+                Text(
+                    "Cette action est irréversible. Elle supprime vos clés API, souvenirs, fichiers/notes, tâches, historique de conversations et le journal des actions.",
+                    color = colors.textSecondary
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showConfirmWipe = false
+                        wipedNotice = true
+                        onWipeAllData()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.alertCoral,
+                        contentColor = colors.background
+                    ),
+                    modifier = Modifier.testTag("privacy_wipe_all_confirm")
+                ) {
+                    Text("Tout effacer")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showConfirmWipe = false },
+                    modifier = Modifier.testTag("privacy_wipe_all_cancel")
+                ) {
+                    Text("Annuler", color = colors.textSecondary)
+                }
+            }
+        )
     }
 }

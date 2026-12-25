@@ -1,11 +1,11 @@
 package com.example.tile
 
-import android.app.PendingIntent
 import android.content.Intent
 import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
-import com.example.MainActivity
+import com.example.security.InternalLaunchActivity
+import com.example.security.InternalLaunchBridge
 
 /**
  * Tuile de réglages rapides Android permettant de lancer Code en mode vocal d'un geste.
@@ -23,19 +23,18 @@ class CodeTileService : TileService() {
 
     override fun onClick() {
         super.onClick()
-        val intent = Intent(this, MainActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            putExtra("extra_launch_voice", true)
-        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            val pi = PendingIntent.getActivity(
-                this,
-                0,
-                intent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            val pi = InternalLaunchBridge.buildPendingIntent(
+                context = this,
+                requestCode = 1003,
+                action = InternalLaunchBridge.ACTION_LAUNCH_VOICE
             )
             startActivityAndCollapse(pi)
         } else {
+            val intent = Intent(this, InternalLaunchActivity::class.java).apply {
+                action = InternalLaunchBridge.ACTION_LAUNCH_VOICE
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            }
             @Suppress("DEPRECATION")
             startActivityAndCollapse(intent)
         }

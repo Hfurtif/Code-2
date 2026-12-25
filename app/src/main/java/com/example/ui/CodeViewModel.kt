@@ -24,6 +24,15 @@ import com.example.data.network.GeminiResult
 import com.example.data.network.WebSearchService
 import com.example.data.network.WebSource
 import com.example.data.security.ApiKeyStore
+import com.example.offline.ActiveBrain
+import com.example.offline.BrainMode
+import com.example.offline.BrainRouter
+import com.example.offline.LocalLlmEngine
+import com.example.offline.OfflineCommandParser
+import com.example.offline.OfflineDownloadState
+import com.example.offline.OfflineModelConfig
+import com.example.offline.OfflineModelDownloader
+import com.example.offline.OfflineParseResult
 import com.example.reminders.ReminderScheduler
 import com.example.security.LockScreenGuard
 import com.example.tools.CodeSystemPrompt
@@ -69,7 +78,8 @@ data class VoiceUiState(
     val userTranscript: String = "",
     val assistantTranscript: String = "",
     val audioLevel: Float = 0f,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val activeBrain: ActiveBrain = ActiveBrain.ONLINE
 )
 
 data class BriefUiState(
@@ -101,6 +111,7 @@ sealed class SettingsRoute {
     data object Language : SettingsRoute()
     data object PhoneControl : SettingsRoute()
     data object AllowedApps : SettingsRoute()
+    data object OfflineMode : SettingsRoute()
     data object ApiKeys : SettingsRoute()
     data object AdvancedModels : SettingsRoute()
     data object Privacy : SettingsRoute()
@@ -188,9 +199,21 @@ class CodeViewModel(application: Application) : AndroidViewModel(application) {
     private val _showOnboardingOverride = MutableStateFlow(false)
     val showOnboardingOverride: StateFlow<Boolean> = _showOnboardingOverride.asStateFlow()
 
+    val offlineDownloadState: StateFlow<OfflineDownloadState> = OfflineModelDownloader.state
+
+    private val _activeBrain = MutableStateFlow(ActiveBrain.ONLINE)
+    val activeBrain: StateFlow<ActiveBrain> = _activeBrain.asStateFlow()
+
     init {
+        OfflineModelDownloader.initialize(application)
         viewModelScope.launch {
             repo.ensurePrimaryAssistant()
+            repo.pruneExpiredActionLogs()
+        }
+        viewModelScope.launch {
+            preferences.collect { prefs ->
+                refreshActiveBrain(prefs.brainMode)
+            }
         }
         viewModelScope.launch {
             VoiceSessionService.activeConversationId.collect { convId ->
@@ -343,6 +366,31 @@ class CodeViewModel(application: Application) : AndroidViewModel(application) {
 
             val apiKey = apiKeyStore.getGeminiKey().orEmpty()
             val prefs = preferences.value
+            val hasInternet = BrainRouter.hasValidatedInternet(getApplication())
+            val modelReady = OfflineModelConfig.isModelInstalled(getApplication())
+            val eligible = OfflineModelConfig.checkDevice(getApplication()).canDownloadAndRun
+            val decision = BrainRouter.decide(
+                mode = prefs.brainMode,
+                hasInternet = hasInternet,
+                hasGeminiKey = apiKey.isNotBlank(),
+                offlineModelReady = modelReady,
+                deviceEligibleForOffline = eligible
+            )
+            _activeBrain.value = decision.activeBrain
+
+            if (decision.activeBrain == ActiveBrain.OFFLINE) {
+                handleOfflineMessage(convId = convId, text = text)
+                _isSending.value = false
+                return@launch
+            }
+
+            if (decision.blockingErrorFr != null) {
+                repo.addMessage(conversationId = convId, role = "error", text = decision.blockingErrorFr)
+                _chatSphereState.value = SphereState.IDLE
+                _isSending.value = false
+                return@launch
+            }
+
             val history = repo.getHistoryForApi(convId)
             val isLocked = LockScreenGuard.isDeviceLocked(getApplication())
             val systemPrompt = CodeSystemPrompt.build(
@@ -387,16 +435,69 @@ class CodeViewModel(application: Application) : AndroidViewModel(application) {
                     _chatSphereState.value = SphereState.IDLE
                 }
                 is GeminiResult.Error -> {
-                    repo.addMessage(
-                        conversationId = convId,
-                        role = "error",
-                        text = result.messageFr
-                    )
-                    _chatSphereState.value = SphereState.IDLE
+                    // En mode Automatique, bascule proprement hors ligne si le réseau tombe en cours de conversation.
+                    val stillOnline = BrainRouter.hasValidatedInternet(getApplication())
+                    if (prefs.brainMode == BrainMode.AUTO && !stillOnline) {
+                        _activeBrain.value = ActiveBrain.OFFLINE
+                        handleOfflineMessage(
+                            convId = convId,
+                            text = text,
+                            prefixNotice = "Connexion perdue — passage en mode hors ligne.\n\n"
+                        )
+                    } else {
+                        repo.addMessage(
+                            conversationId = convId,
+                            role = "error",
+                            text = result.messageFr
+                        )
+                        _chatSphereState.value = SphereState.IDLE
+                    }
                 }
             }
             _isSending.value = false
         }
+    }
+
+    private suspend fun handleOfflineMessage(
+        convId: String,
+        text: String,
+        prefixNotice: String = ""
+    ) {
+        val reply = when (val parsed = OfflineCommandParser.parse(text)) {
+            is OfflineParseResult.ToolCommand -> {
+                _chatSphereState.value = SphereState.ACTING
+                val res = toolOrchestrator.executeToolWithConfirmation(
+                    convId = convId,
+                    toolName = parsed.toolName,
+                    args = parsed.args,
+                    lastUserMessage = text
+                )
+                if (res.ok) {
+                    res.summary.ifBlank { "C'est fait : ${parsed.labelFr}." }
+                } else {
+                    res.summary.ifBlank { "Impossible d'exécuter cette action hors ligne." }
+                }
+            }
+            is OfflineParseResult.OnlineOnlyRefusal -> parsed.replyFr
+            is OfflineParseResult.UnknownCommandOrChat -> {
+                if (OfflineModelConfig.isModelInstalled(getApplication())) {
+                    val llmResult = LocalLlmEngine.generateReply(getApplication(), text)
+                    llmResult.fold(
+                        onSuccess = { "$it\n\n(Réponse locale hors ligne — peut contenir des erreurs.)" },
+                        onFailure = { it.message ?: "Le modèle local n'a pas pu répondre." }
+                    )
+                } else {
+                    "Je ne reconnais pas cette commande hors ligne. Pour discuter sans internet, téléchargez Qwen3 0.6B dans Réglages > Mode hors ligne."
+                }
+            }
+        }
+        repo.addMessage(
+            conversationId = convId,
+            role = "model",
+            text = prefixNotice + reply,
+            modelUsed = "offline_local"
+        )
+        _chatSphereState.value = SphereState.IDLE
     }
 
     fun retryLastMessage() {
@@ -558,6 +659,23 @@ class CodeViewModel(application: Application) : AndroidViewModel(application) {
     // --- Journal des actions ---
     fun clearActionLogs() = viewModelScope.launch { repo.clearActionLogs() }
 
+    /**
+     * Efface toutes les données personnelles locales de l'utilisateur :
+     * clés API chiffrées, souvenirs, fichiers/notes, tâches, historique et journal des actions.
+     */
+    fun wipeAllUserData() = viewModelScope.launch {
+        stopVoiceSession()
+        stopAgent()
+        stopBriefSpeech()
+        ReminderScheduler.cancelMorningBrief(getApplication())
+        apiKeyStore.clearAllKeys()
+        repo.clearAllUserData()
+        _currentConversationId.value = null
+        _lastUserMessage.value = null
+        _briefState.value = BriefUiState()
+        _keyTestState.value = KeyTestState.Idle
+    }
+
     // --- Réglages ---
     fun setUserName(name: String) = viewModelScope.launch { prefsRepo.setUserName(name) }
     fun setThemeMode(mode: ThemeMode) = viewModelScope.launch { prefsRepo.setThemeMode(mode) }
@@ -580,6 +698,50 @@ class CodeViewModel(application: Application) : AndroidViewModel(application) {
     }
     fun setAppAllowed(packageName: String, allowed: Boolean) = viewModelScope.launch {
         prefsRepo.setAppAllowed(packageName, allowed)
+    }
+
+    // --- Mode hors ligne ---
+    fun setBrainMode(mode: BrainMode) = viewModelScope.launch {
+        prefsRepo.setBrainMode(mode)
+        refreshActiveBrain(mode)
+    }
+
+    fun setOfflineAllowMobileData(allow: Boolean) = viewModelScope.launch {
+        prefsRepo.setOfflineAllowMobileData(allow)
+    }
+
+    fun refreshOfflineState() {
+        OfflineModelDownloader.refreshSnapshot(getApplication())
+        refreshActiveBrain(preferences.value.brainMode)
+    }
+
+    fun startOrResumeOfflineDownload() {
+        OfflineModelDownloader.startOrResume(
+            context = getApplication(),
+            allowMobileData = preferences.value.offlineAllowMobileData
+        )
+    }
+
+    fun pauseOfflineDownload() {
+        OfflineModelDownloader.pause(getApplication())
+    }
+
+    fun deleteOfflineModel() {
+        OfflineModelDownloader.deleteModel(getApplication())
+    }
+
+    private fun refreshActiveBrain(mode: BrainMode) {
+        val hasInternet = BrainRouter.hasValidatedInternet(getApplication())
+        val hasKey = apiKeyStore.statusFlow.value.hasGeminiKey
+        val modelReady = OfflineModelConfig.isModelInstalled(getApplication())
+        val eligible = OfflineModelConfig.checkDevice(getApplication()).canDownloadAndRun
+        _activeBrain.value = BrainRouter.decide(
+            mode = mode,
+            hasInternet = hasInternet,
+            hasGeminiKey = hasKey,
+            offlineModelReady = modelReady,
+            deviceEligibleForOffline = eligible
+        ).activeBrain
     }
     fun setAppLanguage(language: AppLanguage) = viewModelScope.launch { prefsRepo.setAppLanguage(language) }
     fun setActiveAssistant(id: String) = viewModelScope.launch { prefsRepo.setActiveAssistantId(id) }

@@ -24,6 +24,14 @@ import com.example.data.local.MicMode
 import com.example.data.local.db.CodeDatabase
 import com.example.data.local.db.CodeRepository
 import com.example.data.security.ApiKeyStore
+import com.example.offline.ActiveBrain
+import com.example.offline.BrainMode
+import com.example.offline.BrainRouter
+import com.example.offline.LocalLlmEngine
+import com.example.offline.OfflineCommandParser
+import com.example.offline.OfflineModelConfig
+import com.example.offline.OfflineParseResult
+import com.example.offline.OfflineVoiceController
 import com.example.security.LockScreenGuard
 import com.example.tools.CodeSystemPrompt
 import com.example.tools.ToolOrchestrator
@@ -59,6 +67,7 @@ class VoiceSessionService : Service() {
     private lateinit var repo: CodeRepository
     private lateinit var toolOrchestrator: ToolOrchestrator
     private lateinit var liveClient: GeminiLiveClient
+    private var offlineVoiceController: OfflineVoiceController? = null
 
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
@@ -96,6 +105,9 @@ class VoiceSessionService : Service() {
 
     @Volatile
     private var sessionIncludesMemories: Boolean = false
+
+    @Volatile
+    private var activeVoiceBrain: ActiveBrain = ActiveBrain.ONLINE
 
     override fun onCreate() {
         super.onCreate()
@@ -278,6 +290,8 @@ class VoiceSessionService : Service() {
 
     override fun onDestroy() {
         releaseLocksAndWatchers()
+        runCatching { offlineVoiceController?.stop() }
+        offlineVoiceController = null
         runCatching { liveClient.release() }
         serviceScope.cancel()
         super.onDestroy()
@@ -319,23 +333,140 @@ class VoiceSessionService : Service() {
         startSilenceWatchdog()
 
         serviceScope.launch {
+            val prefs = prefsRepo.preferencesFlow.first()
             val apiKey = apiKeyStore.getGeminiKey().orEmpty()
-            if (apiKey.isBlank()) {
-                stopSessionInternal("Ajoutez votre clé API Gemini dans Réglages > Clé pour parler avec Code.")
+            val hasInternet = BrainRouter.hasValidatedInternet(applicationContext)
+            val modelReady = OfflineModelConfig.isModelInstalled(applicationContext)
+            val eligible = OfflineModelConfig.checkDevice(applicationContext).canDownloadAndRun
+            val decision = BrainRouter.decide(
+                mode = prefs.brainMode,
+                hasInternet = hasInternet,
+                hasGeminiKey = apiKey.isNotBlank(),
+                offlineModelReady = modelReady,
+                deviceEligibleForOffline = eligible
+            )
+            if (decision.blockingErrorFr != null && decision.activeBrain == ActiveBrain.ONLINE) {
+                stopSessionInternal(decision.blockingErrorFr)
                 return@launch
             }
-            val prefs = prefsRepo.preferencesFlow.first()
             if (prefs.soundEffectsEnabled) {
                 FeedbackHelper.playChime(applicationContext, useVoiceUsage = true)
             }
-            _sphereState.value = SphereState.THINKING
-            _voiceState.value = VoiceUiState(
-                isActive = true,
-                statusLabel = "Connexion…",
-                isMuted = false,
-                isPttPressed = false
-            )
-            connectLiveClient(apiKey, isReconnect = false)
+            activeVoiceBrain = decision.activeBrain
+            if (decision.activeBrain == ActiveBrain.OFFLINE) {
+                startOfflineVoiceSession()
+            } else {
+                _sphereState.value = SphereState.THINKING
+                _voiceState.value = VoiceUiState(
+                    isActive = true,
+                    statusLabel = "Connexion…",
+                    isMuted = false,
+                    isPttPressed = false,
+                    activeBrain = ActiveBrain.ONLINE
+                )
+                connectLiveClient(apiKey, isReconnect = false)
+            }
+        }
+    }
+
+    private fun startOfflineVoiceSession() {
+        activeVoiceBrain = ActiveBrain.OFFLINE
+        runCatching { liveClient.stop() }
+        _sphereState.value = SphereState.LISTENING
+        _voiceState.value = VoiceUiState(
+            isActive = true,
+            statusLabel = "Hors ligne · Écoute",
+            isMuted = isMuted,
+            activeBrain = ActiveBrain.OFFLINE
+        )
+        updateNotification("Hors ligne · Écoute locale…")
+
+        val controller = OfflineVoiceController(
+            context = applicationContext,
+            onListening = {
+                if (!sessionRunning || isMuted) return@OfflineVoiceController
+                _sphereState.value = SphereState.LISTENING
+                _voiceState.update {
+                    it.copy(statusLabel = "Hors ligne · Écoute", activeBrain = ActiveBrain.OFFLINE)
+                }
+                updateNotification("Hors ligne · Écoute locale…")
+            },
+            onAudioLevel = { lvl ->
+                if (lvl > 0.1f) touchActivity()
+                _voiceState.update { it.copy(audioLevel = lvl) }
+            },
+            onUserText = { text ->
+                if (!sessionRunning) return@OfflineVoiceController
+                touchActivity()
+                handleOfflineVoiceUtterance(text)
+            },
+            onSpeakingChanged = { speaking ->
+                if (!sessionRunning) return@OfflineVoiceController
+                if (speaking) {
+                    _sphereState.value = SphereState.SPEAKING
+                    _voiceState.update { it.copy(statusLabel = "Hors ligne · Parle") }
+                    updateNotification("Hors ligne · Code parle…")
+                } else {
+                    _sphereState.value = SphereState.LISTENING
+                    _voiceState.update { it.copy(statusLabel = if (isMuted) "Micro coupé" else "Hors ligne · Écoute") }
+                }
+            },
+            onError = { msg ->
+                if (!sessionRunning) return@OfflineVoiceController
+                _voiceState.update { it.copy(errorMessage = msg, statusLabel = "Hors ligne (texte prêt)") }
+            }
+        )
+        offlineVoiceController = controller
+        controller.start()
+    }
+
+    private fun handleOfflineVoiceUtterance(text: String) {
+        userTranscriptBuffer.clear()
+        userTranscriptBuffer.append(text)
+        _voiceState.update { it.copy(userTranscript = text, statusLabel = "Hors ligne · Réfléchit") }
+        _sphereState.value = SphereState.THINKING
+
+        serviceScope.launch {
+            val convId = ensureActiveConversation(text)
+            repo.addMessage(convId, "user", text)
+
+            val reply = when (val parsed = OfflineCommandParser.parse(text)) {
+                is OfflineParseResult.ToolCommand -> {
+                    _sphereState.value = SphereState.ACTING
+                    val res = toolOrchestrator.executeToolWithConfirmation(
+                        convId = convId,
+                        toolName = parsed.toolName,
+                        args = parsed.args,
+                        lastUserMessage = text
+                    )
+                    if (res.ok) {
+                        res.summary.ifBlank { "C'est fait : ${parsed.labelFr}." }
+                    } else {
+                        res.summary.ifBlank { "Impossible d'effectuer cette action hors ligne." }
+                    }
+                }
+                is OfflineParseResult.OnlineOnlyRefusal -> parsed.replyFr
+                is OfflineParseResult.UnknownCommandOrChat -> {
+                    if (OfflineModelConfig.isModelInstalled(applicationContext)) {
+                        val llmRes = LocalLlmEngine.generateReply(applicationContext, text)
+                        llmRes.getOrElse {
+                            it.message ?: "Je ne peux pas répondre hors ligne pour l'instant."
+                        }
+                    } else {
+                        "Je ne reconnais pas cette commande hors ligne. Pour discuter sans internet, téléchargez le modèle dans Réglages > Mode hors ligne."
+                    }
+                }
+            }
+
+            assistantTranscriptBuffer.clear()
+            assistantTranscriptBuffer.append(reply)
+            repo.addMessage(convId, "model", reply, modelUsed = "offline_local")
+            _voiceState.update {
+                it.copy(assistantTranscript = reply, activeBrain = ActiveBrain.OFFLINE)
+            }
+            if (sessionRunning && !explicitStopRequested) {
+                offlineVoiceController?.speak(reply)
+            }
         }
     }
 
@@ -378,9 +509,17 @@ class VoiceSessionService : Service() {
 
     private fun scheduleReconnect(statusLabel: String, fallbackError: String? = null) {
         if (!sessionRunning || explicitStopRequested) return
+        if (activeVoiceBrain == ActiveBrain.OFFLINE) return
         if (reconnectJob?.isActive == true) return
         if (reconnectAttempt >= VoiceSessionPolicy.MAX_RECONNECT_ATTEMPTS) {
-            stopSessionInternal(fallbackError ?: "Connexion vocale perdue après plusieurs tentatives.")
+            serviceScope.launch {
+                val mode = prefsRepo.preferencesFlow.first().brainMode
+                if (mode == BrainMode.AUTO) {
+                    startOfflineVoiceSession()
+                } else {
+                    stopSessionInternal(fallbackError ?: "Connexion vocale perdue après plusieurs tentatives.")
+                }
+            }
             return
         }
         val delayMs = VoiceSessionPolicy.computeReconnectDelayMs(reconnectAttempt)
@@ -392,9 +531,16 @@ class VoiceSessionService : Service() {
         reconnectJob = serviceScope.launch {
             delay(delayMs)
             if (!sessionRunning || explicitStopRequested) return@launch
+            val prefs = prefsRepo.preferencesFlow.first()
+            val hasInternet = BrainRouter.hasValidatedInternet(applicationContext)
+            if (!hasInternet && prefs.brainMode == BrainMode.AUTO) {
+                startOfflineVoiceSession()
+                return@launch
+            }
             val apiKey = apiKeyStore.getGeminiKey().orEmpty()
             if (apiKey.isBlank()) {
-                stopSessionInternal("Clé API Gemini manquante.")
+                if (prefs.brainMode == BrainMode.AUTO) startOfflineVoiceSession()
+                else stopSessionInternal("Clé API Gemini manquante.")
                 return@launch
             }
             connectLiveClient(apiKey, isReconnect = true)
@@ -403,12 +549,16 @@ class VoiceSessionService : Service() {
 
     private fun toggleMuteInternal() {
         isMuted = !isMuted
-        liveClient.setMuted(isMuted)
+        if (activeVoiceBrain == ActiveBrain.OFFLINE) {
+            offlineVoiceController?.setMuted(isMuted)
+        } else {
+            liveClient.setMuted(isMuted)
+        }
         touchActivity()
         _voiceState.update {
             it.copy(
                 isMuted = isMuted,
-                statusLabel = if (isMuted) "Micro coupé" else "Écoute",
+                statusLabel = if (isMuted) "Micro coupé" else if (activeVoiceBrain == ActiveBrain.OFFLINE) "Hors ligne · Écoute" else "Écoute",
                 audioLevel = if (isMuted) 0f else it.audioLevel
             )
         }
@@ -431,7 +581,10 @@ class VoiceSessionService : Service() {
         reconnectAttempt = 0
         isMuted = false
         sessionIncludesMemories = false
+        activeVoiceBrain = ActiveBrain.ONLINE
 
+        runCatching { offlineVoiceController?.stop() }
+        offlineVoiceController = null
         runCatching { liveClient.stop() }
         _sphereState.value = SphereState.IDLE
         _voiceState.value = VoiceUiState(

@@ -98,57 +98,47 @@ jobs:
         run: ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
 
   release:
-    name: Build Release signé (optionnel)
+    name: Build Release signé
     needs: build
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
 
     steps:
-      - name: Check optional release signing secrets
-        id: release_secrets
-        shell: bash
-        env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: |
-          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$STORE_PASSWORD" ] || [ -z "$KEY_PASSWORD" ]; then
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-            echo "Secrets de signature Release non configurés — étape ignorée." >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
-          fi
-
       - name: Checkout repository
-        if: steps.release_secrets.outputs.enabled == 'true'
         uses: actions/checkout@v5
 
       - name: Set up JDK 21
-        if: steps.release_secrets.outputs.enabled == 'true'
         uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "21"
 
       - name: Decode and validate release keystore
-        if: steps.release_secrets.outputs.enabled == 'true'
         shell: bash
-        env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
         run: |
-          KEYSTORE_FILE="${RUNNER_TEMP}/upload-key.jks"
-          if ! printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$KEYSTORE_FILE"; then
-            echo "::error::Le secret KEYSTORE_BASE64 n'est pas un base64 valide. Re-générez-le avec : base64 -w 0 my-upload-key.jks"
+          if [ ! -f release-key.base64 ] || [ ! -s release-key.base64 ]; then
+            echo "::error::Fichier release-key.base64 introuvable ou vide à la racine du dépôt."
             exit 1
           fi
-          if ! keytool -list -keystore "$KEYSTORE_FILE" -storepass "$STORE_PASSWORD" -alias upload > /dev/null 2>&1; then
-            echo "::error::Impossible d'ouvrir le keystore Release (vérifiez STORE_PASSWORD et que l'alias est bien 'upload')."
+          KEYSTORE_FILE="${RUNNER_TEMP}/upload-key.jks"
+          if ! tr -d '[:space:]' < release-key.base64 | base64 -d > "$KEYSTORE_FILE"; then
+            echo "::error::Le fichier release-key.base64 n'est pas un base64 valide."
+            exit 1
+          fi
+          ACTUAL_SHA256="$(sha256sum "$KEYSTORE_FILE" | awk '{print $1}')"
+          EXPECTED_SHA256="b1e8900cbfad7d9e1283d854ec7117234484348b898600d6daa5fe430e4454d2"
+          if [ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]; then
+            echo "::error::Empreinte SHA-256 du keystore invalide (attendue : ${EXPECTED_SHA256}, obtenue : ${ACTUAL_SHA256}). Compilation release annulée par sécurité."
+            rm -f "$KEYSTORE_FILE"
+            exit 1
+          fi
+          if ! keytool -list -keystore "$KEYSTORE_FILE" -storepass "Hfurtif199" -alias upload > /dev/null 2>&1; then
+            echo "::error::Impossible d'ouvrir le keystore Release avec l'alias 'upload'."
+            rm -f "$KEYSTORE_FILE"
             exit 1
           fi
 
       - name: Configure Android SDK (API 37)
-        if: steps.release_secrets.outputs.enabled == 'true'
         shell: bash
         run: |
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
@@ -162,23 +152,19 @@ jobs:
           fi
 
       - name: Set up Gradle
-        if: steps.release_secrets.outputs.enabled == 'true'
         uses: gradle/actions/setup-gradle@v6
 
       - name: Make gradlew executable
-        if: steps.release_secrets.outputs.enabled == 'true'
         run: chmod +x ./gradlew
 
       - name: Build signed Release APK & AAB
-        if: steps.release_secrets.outputs.enabled == 'true'
         env:
           KEYSTORE_PATH: ${{ runner.temp }}/upload-key.jks
-          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          STORE_PASSWORD: Hfurtif199
+          KEY_PASSWORD: Hfurtif199
         run: ./gradlew :app:assembleRelease :app:bundleRelease --no-daemon --stacktrace
 
       - name: Upload Release APK & AAB
-        if: steps.release_secrets.outputs.enabled == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: code-release-builds
@@ -189,5 +175,5 @@ jobs:
           retention-days: 30
 
       - name: Clean up temporary release keystore
-        if: always() && steps.release_secrets.outputs.enabled == 'true'
+        if: always()
         run: rm -f "${RUNNER_TEMP}/upload-key.jks"

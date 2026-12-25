@@ -1,13 +1,11 @@
 package com.example.widget
 
-import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.Context
-import android.content.Intent
 import android.widget.RemoteViews
-import com.example.MainActivity
 import com.example.R
+import com.example.security.InternalLaunchBridge
 
 class CodeWidgetProvider : AppWidgetProvider() {
 
@@ -15,26 +13,16 @@ class CodeWidgetProvider : AppWidgetProvider() {
         for (appWidgetId in appWidgetIds) {
             val views = RemoteViews(context.packageName, R.layout.widget_code)
 
-            val voiceIntent = Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
-                putExtra("extra_launch_voice", true)
-            }
-            val voicePi = PendingIntent.getActivity(
-                context,
-                1001,
-                voiceIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            val voicePi = InternalLaunchBridge.buildPendingIntent(
+                context = context,
+                requestCode = 1001,
+                action = InternalLaunchBridge.ACTION_LAUNCH_VOICE
             )
 
-            val writeIntent = Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
-                putExtra("extra_launch_write", true)
-            }
-            val writePi = PendingIntent.getActivity(
-                context,
-                1002,
-                writeIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            val writePi = InternalLaunchBridge.buildPendingIntent(
+                context = context,
+                requestCode = 1002,
+                action = InternalLaunchBridge.ACTION_LAUNCH_WRITE
             )
 
             views.setOnClickPendingIntent(R.id.widget_btn_voice, voicePi)
