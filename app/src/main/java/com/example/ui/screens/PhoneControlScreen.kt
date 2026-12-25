@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -27,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccessibilityNew
+import androidx.compose.material.icons.outlined.BatteryChargingFull
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Contacts
@@ -69,6 +71,7 @@ import com.example.ui.components.StatusDot
 import com.example.ui.theme.CodeTheme
 import com.example.ui.theme.StatusError
 import com.example.ui.theme.StatusSuccess
+import com.example.voice.VoiceSessionPolicy
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -118,6 +121,13 @@ fun PhoneControlScreen(
     val hasAccessibility = remember(refreshTick) { CodeAccessibilityService.isEnabled() }
     val hasOverlay = remember(refreshTick) { Settings.canDrawOverlays(context) }
     val hasWriteSettings = remember(refreshTick) { Settings.System.canWrite(context) }
+    val ignoringBatteryOpt = remember(refreshTick) {
+        val pm = context.getSystemService(PowerManager::class.java)
+        pm?.isIgnoringBatteryOptimizations(context.packageName) ?: false
+    }
+    val (manufacturerTitle, manufacturerHint) = remember {
+        VoiceSessionPolicy.getManufacturerAutostartHint(Build.MANUFACTURER.orEmpty())
+    }
 
     Column(
         modifier = Modifier
@@ -237,6 +247,49 @@ fun PhoneControlScreen(
                         }
                     }
                 )
+            }
+
+            CodeSectionGroup(title = "Arrière-plan et batterie") {
+                PermissionStatusRow(
+                    icon = Icons.Outlined.BatteryChargingFull,
+                    title = "Exclure de l'optimisation de batterie",
+                    description = "Indispensable pour que la conversation continue écran éteint ou en arrière-plan.",
+                    granted = ignoringBatteryOpt,
+                    actionLabel = "Exclure",
+                    onAction = {
+                        val requested = runCatching {
+                            context.startActivity(
+                                Intent(
+                                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                    Uri.parse("package:${context.packageName}")
+                                )
+                            )
+                        }.isSuccess
+                        if (!requested) {
+                            runCatching {
+                                context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                            }
+                        }
+                    }
+                )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = colors.border)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = "Démarrage automatique ($manufacturerTitle)",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = colors.textPrimary
+                    )
+                    Text(
+                        text = manufacturerHint,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textSecondary
+                    )
+                }
             }
 
             // Note APK sideload Android 13+

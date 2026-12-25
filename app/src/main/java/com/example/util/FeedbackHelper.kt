@@ -55,16 +55,17 @@ object FeedbackHelper {
                     pcm[i] = (wave * Short.MAX_VALUE).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
                 }
 
-                val usage = if (useVoiceUsage) {
-                    AudioAttributes.USAGE_ASSISTANT
+                val usage = AudioAttributes.USAGE_MEDIA
+                val contentType = if (useVoiceUsage) {
+                    AudioAttributes.CONTENT_TYPE_SPEECH
                 } else {
-                    AudioAttributes.USAGE_MEDIA
+                    AudioAttributes.CONTENT_TYPE_SONIFICATION
                 }
                 val track = AudioTrack.Builder()
                     .setAudioAttributes(
                         AudioAttributes.Builder()
                             .setUsage(usage)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .setContentType(contentType)
                             .build()
                     )
                     .setAudioFormat(

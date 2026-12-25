@@ -26,6 +26,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccessibilityNew
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.ExpandLess
@@ -106,7 +107,10 @@ fun SettingsFlowScreen(
     onToggleSounds: (Boolean) -> Unit,
     onTestSpeaker: (Boolean) -> Unit,
     onSelectMicMode: (MicMode) -> Unit,
+    onToggleAntiEcho: (Boolean) -> Unit = {},
+    onSelectSilenceTimeout: (Int) -> Unit = {},
     onSelectLanguage: (AppLanguage) -> Unit,
+    onToggleAllowedApp: (String, Boolean) -> Unit = { _, _ -> },
     onClearActionLogs: () -> Unit = {},
     onSaveGeminiKey: (String) -> Unit,
     onSaveTavilyKey: (String) -> Unit,
@@ -156,7 +160,11 @@ fun SettingsFlowScreen(
         )
         SettingsRoute.Microphone -> MicrophoneScreen(
             micMode = preferences.micMode,
+            antiEchoMode = preferences.antiEchoMode,
+            silenceTimeoutMinutes = preferences.voiceSilenceTimeoutMinutes,
             onSelect = onSelectMicMode,
+            onToggleAntiEcho = onToggleAntiEcho,
+            onSelectSilenceTimeout = onSelectSilenceTimeout,
             onBack = { onNavigate(SettingsRoute.Root) }
         )
         SettingsRoute.Language -> LanguageScreen(
@@ -167,6 +175,11 @@ fun SettingsFlowScreen(
         SettingsRoute.PhoneControl -> PhoneControlScreen(
             actionLogs = actionLogs,
             onClearLogs = onClearActionLogs,
+            onBack = { onNavigate(SettingsRoute.Root) }
+        )
+        SettingsRoute.AllowedApps -> AllowedAppsScreen(
+            allowedPackages = preferences.allowedAppPackages,
+            onToggleApp = onToggleAllowedApp,
             onBack = { onNavigate(SettingsRoute.Root) }
         )
         SettingsRoute.ApiKeys -> ApiKeysScreen(
@@ -325,6 +338,14 @@ private fun SettingsRootScreen(
                     label = "Contrôle du téléphone",
                     onClick = { onNavigate(SettingsRoute.PhoneControl) },
                     testTag = "settings_row_phone_control"
+                )
+                val allowedCount = preferences.allowedAppPackages.size
+                CodeSettingsRow(
+                    icon = Icons.Outlined.Apps,
+                    label = "Applications autorisées",
+                    value = if (allowedCount == 0) "Aucune" else "$allowedCount autorisée${if (allowedCount > 1) "s" else ""}",
+                    onClick = { onNavigate(SettingsRoute.AllowedApps) },
+                    testTag = "settings_row_allowed_apps"
                 )
                 CodeSettingsRow(
                     icon = Icons.Outlined.PhonelinkSetup,
@@ -698,7 +719,11 @@ private fun SoundScreen(
 @Composable
 private fun MicrophoneScreen(
     micMode: MicMode,
+    antiEchoMode: Boolean,
+    silenceTimeoutMinutes: Int,
     onSelect: (MicMode) -> Unit,
+    onToggleAntiEcho: (Boolean) -> Unit,
+    onSelectSilenceTimeout: (Int) -> Unit,
     onBack: () -> Unit
 ) {
     val colors = CodeTheme.colors
@@ -715,6 +740,7 @@ private fun MicrophoneScreen(
                 .fillMaxWidth()
                 .widthIn(max = 580.dp)
                 .align(Alignment.CenterHorizontally)
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -741,6 +767,69 @@ private fun MicrophoneScreen(
                 style = MaterialTheme.typography.bodyMedium,
                 color = colors.textSecondary
             )
+
+            CodeSectionGroup(title = "Sortie audio et écho") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "Mode anti-écho",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = colors.textPrimary
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            "Force le haut-parleur principal (hors casque/Bluetooth) si Code s'interrompt encore en entendant sa propre voix sur cet appareil.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textSecondary
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Switch(
+                        checked = antiEchoMode,
+                        onCheckedChange = onToggleAntiEcho,
+                        colors = SwitchDefaults.colors(checkedTrackColor = colors.accent),
+                        modifier = Modifier.testTag("mic_anti_echo_switch")
+                    )
+                }
+            }
+
+            CodeSectionGroup(title = "Arrêt automatique après silence") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        "Coupe la session vocale en arrière-plan après un délai sans parole ni action.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textSecondary
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        com.example.voice.VoiceSessionPolicy.SILENCE_TIMEOUT_OPTIONS_MINUTES.forEach { minutes ->
+                            val selected = minutes == silenceTimeoutMinutes
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (selected) colors.accent else colors.surfaceElevated,
+                                onClick = { onSelectSilenceTimeout(minutes) },
+                                modifier = Modifier.testTag("mic_silence_timeout_$minutes")
+                            ) {
+                                Text(
+                                    text = com.example.voice.VoiceSessionPolicy.silenceTimeoutLabel(minutes),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (selected) colors.onAccent else colors.textPrimary,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

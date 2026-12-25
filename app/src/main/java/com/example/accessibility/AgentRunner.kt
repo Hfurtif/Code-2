@@ -2,6 +2,8 @@ package com.example.accessibility
 
 import android.accessibilityservice.AccessibilityService
 import android.content.Context
+import com.example.security.AllowedAppsPolicy
+import com.example.security.LockScreenGuard
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -24,7 +26,10 @@ data class AgentRunResult(
  * Maximum 25 étapes. S'arrête si l'écran ne change pas après 2 essais consécutifs.
  * Le contenu d'écran est encadré comme donnée non fiable (<screen_data>).
  */
-class AgentRunner(private val context: Context) {
+class AgentRunner(
+    private val context: Context,
+    private val allowedPackagesProvider: () -> Set<String> = { emptySet() }
+) {
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -75,6 +80,19 @@ class AgentRunner(private val context: Context) {
             for (step in 1..maxSteps) {
                 if (cancelled) {
                     return@withContext AgentRunResult(false, step - 1, "Mode agent arrêté par l'utilisateur.")
+                }
+
+                if (LockScreenGuard.isDeviceLocked(context)) {
+                    return@withContext AgentRunResult(false, step - 1, LockScreenGuard.LOCKED_MESSAGE_FR)
+                }
+
+                val foregroundPkg = withContext(Dispatchers.Main) { service.getForegroundPackageName() }
+                if (!AllowedAppsPolicy.isPackageAllowed(foregroundPkg, allowedPackagesProvider(), context.packageName)) {
+                    return@withContext AgentRunResult(
+                        false,
+                        step - 1,
+                        AllowedAppsPolicy.unauthorizedAppMessageFr(foregroundPkg.orEmpty())
+                    )
                 }
 
                 val currentScreen = service.readScreenSummary(60)
@@ -142,6 +160,17 @@ class AgentRunner(private val context: Context) {
                         val freshTarget = withContext(Dispatchers.Main) {
                             service.resolveActionTarget(action, query, x, y, x2, y2)
                         }
+                        if (LockScreenGuard.isDeviceLocked(context)) {
+                            return@withContext AgentRunResult(false, step - 1, LockScreenGuard.LOCKED_MESSAGE_FR)
+                        }
+                        val freshPkg = freshTarget.packageName
+                        if (!AllowedAppsPolicy.isPackageAllowed(freshPkg, allowedPackagesProvider(), context.packageName)) {
+                            return@withContext AgentRunResult(
+                                false,
+                                step - 1,
+                                AllowedAppsPolicy.unauthorizedAppMessageFr(freshPkg)
+                            )
+                        }
                         if (!CodeAccessibilityService.isSameActionTarget(initialTarget, freshTarget)) {
                             historyLog.add("Étape $step: $action annulé (application ou cible modifiée après confirmation).")
                             return@withContext AgentRunResult(
@@ -153,6 +182,20 @@ class AgentRunner(private val context: Context) {
                         verifiedTarget = freshTarget
                     } else {
                         verifiedTarget = initialTarget
+                    }
+                }
+
+                if (action == "tap" || action == "long_press" || action == "swipe" || action == "type_text" || action == "scroll") {
+                    if (LockScreenGuard.isDeviceLocked(context)) {
+                        return@withContext AgentRunResult(false, step - 1, LockScreenGuard.LOCKED_MESSAGE_FR)
+                    }
+                    val stepPkg = withContext(Dispatchers.Main) { service.getForegroundPackageName() }
+                    if (!AllowedAppsPolicy.isPackageAllowed(stepPkg, allowedPackagesProvider(), context.packageName)) {
+                        return@withContext AgentRunResult(
+                            false,
+                            step - 1,
+                            AllowedAppsPolicy.unauthorizedAppMessageFr(stepPkg.orEmpty())
+                        )
                     }
                 }
 

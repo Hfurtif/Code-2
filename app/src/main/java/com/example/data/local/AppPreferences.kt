@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.ui.theme.AccentPresets
 import com.example.ui.theme.ThemeMode
@@ -54,13 +55,17 @@ data class UserPreferences(
     val morningBriefEnabled: Boolean = false,
     val morningBriefHour: Int = 7,
     val morningBriefMinute: Int = 30,
-    val weatherCity: String = "Paris"
+    val weatherCity: String = "Paris",
+    val antiEchoMode: Boolean = false,
+    val voiceSilenceTimeoutMinutes: Int = DEFAULT_SILENCE_TIMEOUT_MINUTES,
+    val allowedAppPackages: Set<String> = emptySet()
 ) {
     companion object {
         const val PRIMARY_ASSISTANT_ID = "code_primary"
         const val DEFAULT_TEXT_MODEL = "gemini-3.8-flash"
         const val DEFAULT_FALLBACK_MODEL = "gemini-3.5-flash-lite"
         const val DEFAULT_LIVE_MODEL = "gemini-3.8-live"
+        const val DEFAULT_SILENCE_TIMEOUT_MINUTES = 15
     }
 }
 
@@ -86,6 +91,9 @@ class AppPreferences(private val context: Context) {
         val BRIEF_HOUR = intPreferencesKey("morning_brief_hour")
         val BRIEF_MINUTE = intPreferencesKey("morning_brief_minute")
         val WEATHER_CITY = stringPreferencesKey("weather_city")
+        val ANTI_ECHO_MODE = booleanPreferencesKey("anti_echo_mode")
+        val VOICE_SILENCE_TIMEOUT_MIN = intPreferencesKey("voice_silence_timeout_min")
+        val ALLOWED_APP_PACKAGES = stringSetPreferencesKey("allowed_app_packages")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.dataStore.data.map { p ->
@@ -108,7 +116,10 @@ class AppPreferences(private val context: Context) {
             morningBriefEnabled = p[Keys.BRIEF_ENABLED] ?: false,
             morningBriefHour = p[Keys.BRIEF_HOUR] ?: 7,
             morningBriefMinute = p[Keys.BRIEF_MINUTE] ?: 30,
-            weatherCity = p[Keys.WEATHER_CITY]?.takeIf { it.isNotBlank() } ?: "Paris"
+            weatherCity = p[Keys.WEATHER_CITY]?.takeIf { it.isNotBlank() } ?: "Paris",
+            antiEchoMode = p[Keys.ANTI_ECHO_MODE] ?: false,
+            voiceSilenceTimeoutMinutes = p[Keys.VOICE_SILENCE_TIMEOUT_MIN] ?: UserPreferences.DEFAULT_SILENCE_TIMEOUT_MINUTES,
+            allowedAppPackages = p[Keys.ALLOWED_APP_PACKAGES] ?: emptySet()
         )
     }
 
@@ -163,5 +174,28 @@ class AppPreferences(private val context: Context) {
 
     suspend fun setWeatherCity(city: String) {
         context.dataStore.edit { it[Keys.WEATHER_CITY] = city.trim().ifBlank { "Paris" } }
+    }
+
+    suspend fun setAntiEchoMode(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.ANTI_ECHO_MODE] = enabled }
+    }
+
+    suspend fun setVoiceSilenceTimeoutMinutes(minutes: Int) {
+        val sanitized = if (minutes in listOf(0, 5, 15, 30)) minutes else UserPreferences.DEFAULT_SILENCE_TIMEOUT_MINUTES
+        context.dataStore.edit { it[Keys.VOICE_SILENCE_TIMEOUT_MIN] = sanitized }
+    }
+
+    suspend fun setAllowedAppPackages(packages: Set<String>) {
+        context.dataStore.edit { it[Keys.ALLOWED_APP_PACKAGES] = packages.filter { p -> p.isNotBlank() }.toSet() }
+    }
+
+    suspend fun setAppAllowed(packageName: String, allowed: Boolean) {
+        val clean = packageName.trim()
+        if (clean.isEmpty()) return
+        context.dataStore.edit { prefs ->
+            val current = (prefs[Keys.ALLOWED_APP_PACKAGES] ?: emptySet()).toMutableSet()
+            if (allowed) current.add(clean) else current.remove(clean)
+            prefs[Keys.ALLOWED_APP_PACKAGES] = current
+        }
     }
 }

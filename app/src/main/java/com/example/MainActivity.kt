@@ -252,7 +252,10 @@ private fun CodeApp(
                     onToggleSounds = vm::setSoundEffectsEnabled,
                     onTestSpeaker = vm::testSpeaker,
                     onSelectMicMode = vm::setMicMode,
+                    onToggleAntiEcho = vm::setAntiEchoMode,
+                    onSelectSilenceTimeout = vm::setVoiceSilenceTimeoutMinutes,
                     onSelectLanguage = vm::setAppLanguage,
+                    onToggleAllowedApp = vm::setAppAllowed,
                     onClearActionLogs = vm::clearActionLogs,
                     onSaveGeminiKey = vm::saveGeminiKey,
                     onSaveTavilyKey = vm::saveTavilyKey,
@@ -280,13 +283,11 @@ private fun CodeApp(
                         }
                     },
                     bottomBar = {
-                        if (!voiceState.isActive) {
-                            CodeBottomNavigationBar(
-                                selectedTab = selectedTab,
-                                todayBadgeCount = openTasksCount,
-                                onTabSelected = { selectedTab = it }
-                            )
-                        }
+                        CodeBottomNavigationBar(
+                            selectedTab = selectedTab,
+                            todayBadgeCount = openTasksCount,
+                            onTabSelected = { selectedTab = it }
+                        )
                     }
                 ) { innerPadding ->
                     Box(
@@ -324,6 +325,7 @@ private fun CodeApp(
                                         onRetryLast = vm::retryLastMessage,
                                         onNewConversation = vm::startNewConversation,
                                         onOpenKeySettings = { settingsRoute = SettingsRoute.ApiKeys },
+                                        onOpenAllowedApps = { settingsRoute = SettingsRoute.AllowedApps },
                                         onHistoryClick = { showHistory = true },
                                         onSettingsClick = { settingsRoute = SettingsRoute.Root },
                                         onOpenAssistantMenu = { showAssistantMenu = true },

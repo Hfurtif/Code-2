@@ -39,6 +39,10 @@ class CodeAccessibilityService : AccessibilityService() {
         super.onDestroy()
     }
 
+    fun getForegroundPackageName(): String? {
+        return rootInActiveWindow?.packageName?.toString()?.takeIf { it.isNotBlank() }
+    }
+
     fun readScreenSummary(maxItems: Int = 60): String {
         val root = rootInActiveWindow ?: return "Écran inaccessible (application protégée ou écran verrouillé)."
         val pkg = root.packageName?.toString().orEmpty()

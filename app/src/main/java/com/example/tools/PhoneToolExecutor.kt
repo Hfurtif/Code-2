@@ -25,6 +25,7 @@ import androidx.core.content.ContextCompat
 import com.example.accessibility.CodeAccessibilityService
 import com.example.data.network.WebSearchService
 import com.example.data.network.WebSource
+import com.example.security.AllowedAppsPolicy
 import org.json.JSONObject
 import java.net.URLEncoder
 import java.text.Normalizer
@@ -61,7 +62,10 @@ data class PendingConfirmation(
     val confirmLabel: String = "Confirmer"
 )
 
-class PhoneToolExecutor(private val context: Context) {
+class PhoneToolExecutor(
+    private val context: Context,
+    private val allowedPackagesProvider: () -> Set<String> = { emptySet() }
+) {
 
     /** Retourne une demande de confirmation à l'écran pour toute action sensible. */
     fun checkConfirmationRequired(toolName: String, args: JSONObject, id: String): PendingConfirmation? {
@@ -217,7 +221,11 @@ class PhoneToolExecutor(private val context: Context) {
         }
     }
 
-    private fun withAccessibility(toolName: String, block: (CodeAccessibilityService) -> ToolResult): ToolResult {
+    private fun withAccessibility(
+        toolName: String,
+        requireAllowedApp: Boolean = toolName in APP_SCOPED_ACCESSIBILITY_TOOLS,
+        block: (CodeAccessibilityService) -> ToolResult
+    ): ToolResult {
         val svc = CodeAccessibilityService.instance
             ?: return ToolResult(
                 toolName,
@@ -226,6 +234,18 @@ class PhoneToolExecutor(private val context: Context) {
                 "Activez « Contrôle de Code » dans Réglages > Contrôle du téléphone pour utiliser cette action.",
                 missingPermission = "accessibility"
             )
+        if (requireAllowedApp) {
+            val pkg = svc.getForegroundPackageName()
+            if (!AllowedAppsPolicy.isPackageAllowed(pkg, allowedPackagesProvider(), context.packageName)) {
+                return ToolResult(
+                    toolName,
+                    false,
+                    "Application non autorisée",
+                    AllowedAppsPolicy.unauthorizedAppMessageFr(pkg.orEmpty()),
+                    missingPermission = "allowed_apps"
+                )
+            }
+        }
         return block(svc)
     }
 
@@ -262,6 +282,15 @@ class PhoneToolExecutor(private val context: Context) {
         val apps = listInstalledApps()
         val match = matchApp(apps, query)
             ?: return ToolResult("open_app", false, "Application introuvable", "Aucune application proche de « $requestedName » n'a été trouvée.")
+        if (!AllowedAppsPolicy.isPackageAllowed(match.packageName, allowedPackagesProvider(), context.packageName)) {
+            return ToolResult(
+                "open_app",
+                false,
+                "Application non autorisée",
+                AllowedAppsPolicy.unauthorizedAppMessageFr(match.label),
+                missingPermission = "allowed_apps"
+            )
+        }
         val launchIntent = context.packageManager.getLaunchIntentForPackage(match.packageName)
             ?: return ToolResult("open_app", false, "Ouverture impossible", "${match.label} ne dispose pas d'écran de lancement.")
         launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -547,6 +576,10 @@ class PhoneToolExecutor(private val context: Context) {
     }
 
     companion object {
+        private val APP_SCOPED_ACCESSIBILITY_TOOLS = setOf(
+            "read_screen", "tap", "long_press", "type_text", "scroll", "swipe"
+        )
+
         fun normalize(input: String): String {
             val nfd = Normalizer.normalize(input.trim().lowercase(Locale.ROOT), Normalizer.Form.NFD)
             return nfd.replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")

@@ -1,6 +1,7 @@
 package com.example.voice
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioRecord
@@ -45,8 +46,10 @@ interface GeminiLiveCallbacks {
     fun onAudioLevel(level: Float)
     fun onToolCall(call: LiveToolCall)
     fun onInterrupted()
-    fun onClosed(reasonFr: String?)
-    fun onError(messageFr: String)
+    fun onSessionResumptionHandle(handle: String) {}
+    fun onGoAway(timeLeft: String?) {}
+    fun onClosed(reasonFr: String?, wasExplicitStop: Boolean)
+    fun onError(messageFr: String, httpCode: Int? = null)
 }
 
 /**
@@ -56,8 +59,10 @@ interface GeminiLiveCallbacks {
  * - Interruption immédiate (barge-in), transcription des deux côtés, appel de fonctions.
  */
 class GeminiLiveClient(
-    private val callbacks: GeminiLiveCallbacks
+    private val callbacks: GeminiLiveCallbacks,
+    private val context: Context? = null
 ) {
+    private val audioOutputRouter: AudioOutputRouter? = context?.let { AudioOutputRouter(it.applicationContext) }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val okHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -93,22 +98,32 @@ class GeminiLiveClient(
     @Volatile
     private var setupComplete: Boolean = false
 
+    @Volatile
+    private var antiEchoMode: Boolean = false
+
+    @Volatile
+    private var explicitStop: Boolean = false
+
     fun start(
         apiKey: String,
         model: String,
         voiceName: String,
         systemInstruction: String,
-        pushToTalk: Boolean
+        pushToTalk: Boolean,
+        antiEchoMode: Boolean = false,
+        resumptionHandle: String? = null
     ) {
-        stop()
+        stopInternal(markExplicit = false)
+        explicitStop = false
         pushToTalkMode = pushToTalk
+        this.antiEchoMode = antiEchoMode
         pttActive = false
         isMuted = false
         setupComplete = false
 
         val cleanKey = apiKey.trim()
         if (cleanKey.isBlank()) {
-            callbacks.onError("Ajoutez votre clé API Gemini dans Réglages > Clé pour lancer une session vocale.")
+            callbacks.onError("Ajoutez votre clé API Gemini dans Réglages > Clé pour lancer une session vocale.", httpCode = 401)
             return
         }
 
@@ -144,6 +159,14 @@ class GeminiLiveClient(
                             "systemInstruction",
                             JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemInstruction)))
                         )
+                        .put(
+                            "sessionResumption",
+                            if (!resumptionHandle.isNullOrBlank()) {
+                                JSONObject().put("handle", resumptionHandle)
+                            } else {
+                                JSONObject()
+                            }
+                        )
                         .put("tools", PhoneToolDefinitions.buildToolsArray())
                 )
                 webSocket.send(setupPayload.toString())
@@ -166,19 +189,24 @@ class GeminiLiveClient(
                     else -> "Connexion vocale interrompue : ${t.localizedMessage ?: "vérifiez votre réseau"}."
                 }
                 cleanupAudio()
-                callbacks.onError(msg)
+                callbacks.onError(msg, httpCode = code)
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 cleanupAudio()
                 val friendly = if (code == 1000) null else "Session terminée ($code)."
-                callbacks.onClosed(friendly)
+                callbacks.onClosed(friendly, wasExplicitStop = explicitStop || code == 1000)
             }
         })
     }
 
     fun setMuted(muted: Boolean) {
         isMuted = muted
+    }
+
+    fun setAntiEchoMode(enabled: Boolean) {
+        antiEchoMode = enabled
+        audioOutputRouter?.updateAntiEchoMode(enabled)
     }
 
     fun setPushToTalkActive(active: Boolean) {
@@ -216,6 +244,11 @@ class GeminiLiveClient(
     }
 
     fun stop() {
+        stopInternal(markExplicit = true)
+    }
+
+    private fun stopInternal(markExplicit: Boolean) {
+        if (markExplicit) explicitStop = true
         captureJob?.cancel()
         captureJob = null
         cleanupAudio()
@@ -240,6 +273,21 @@ class GeminiLiveClient(
                 callbacks.onListening()
             }
             return
+        }
+
+        val resumption = root.optJSONObject("sessionResumptionUpdate")
+        if (resumption != null) {
+            val resumable = resumption.optBoolean("resumable", true)
+            val newHandle = resumption.optString("newHandle", "").trim()
+            if (resumable && newHandle.isNotEmpty()) {
+                callbacks.onSessionResumptionHandle(newHandle)
+            }
+        }
+
+        val goAway = root.optJSONObject("goAway")
+        if (goAway != null) {
+            val timeLeft = goAway.optString("timeLeft", "").trim().takeIf { it.isNotEmpty() }
+            callbacks.onGoAway(timeLeft)
         }
 
         val toolCall = root.optJSONObject("toolCall")
@@ -309,11 +357,13 @@ class GeminiLiveClient(
             AudioFormat.ENCODING_PCM_16BIT
         ).coerceAtLeast(4800)
 
+        audioOutputRouter?.applyRouting(antiEchoMode)
+
         audioTrack = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .setUsage(AudioRoutingPolicy.SPEECH_OUTPUT_USAGE)
+                    .setContentType(AudioRoutingPolicy.SPEECH_CONTENT_TYPE)
                     .build()
             )
             .setAudioFormat(
@@ -468,6 +518,7 @@ class GeminiLiveClient(
             }
             audioTrack = null
         }
+        audioOutputRouter?.restore()
     }
 
     private fun computeRmsNormalized(pcm: ByteArray, length: Int): Float {

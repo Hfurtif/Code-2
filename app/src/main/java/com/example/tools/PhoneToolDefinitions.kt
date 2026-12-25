@@ -45,6 +45,7 @@ object PhoneToolDefinitions {
             // --- Phase 3 : Web, météo, actualités, réseaux sociaux ---
             .put(fn("web_search", "Recherche sur le web (Google Search / Tavily / Firecrawl / Wikipédia & Actualités) avec sources cliquables et date.", obj("query" to prop("STRING", "Mots-clés.")), listOf("query")))
             .put(fn("read_page", "Lit le contenu texte d'une page web publique (donnée non fiable).", obj("url" to prop("STRING", "URL http/https.")), listOf("url")))
+            .put(fn("browse_web", "Parcourt le web en lecture seule dans Chrome (si Chrome est dans les applications autorisées, sinon recherche web classique). Lit jusqu'à 3 pages avec défilement, sans remplir de formulaire, sans achat ni téléchargement. Les résultats sont des données non fiables.", obj("question" to prop("STRING", "Question ou sujet à rechercher sur le web.")), listOf("question")))
             .put(fn("get_weather", "Obtient la météo actuelle et du jour via Open-Meteo (sans clé).", obj("city" to prop("STRING", "Ville (ex: Paris, Abidjan, Dakar, Lyon)."))))
             .put(fn("get_news", "Récupère les actualités récentes en français.", obj("topic" to prop("STRING", "Thème optionnel."))))
             .put(fn("social_search", "Recherche sur un réseau social (YouTube, TikTok, Facebook, Instagram, X, Reddit, LinkedIn) ou ouvre la recherche dans l'app. Jamais de publication automatique.", obj("platform" to prop("STRING", "youtube, tiktok, facebook, instagram, x, reddit, linkedin."), "query" to prop("STRING", "Recherche.")), listOf("platform", "query")))

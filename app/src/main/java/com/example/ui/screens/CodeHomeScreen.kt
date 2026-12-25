@@ -43,7 +43,6 @@ import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.BookmarkAdd
 import androidx.compose.material.icons.outlined.CalendarToday
-import androidx.compose.material.icons.outlined.CallEnd
 import androidx.compose.material.icons.outlined.Cancel
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ContentCopy
@@ -141,6 +140,7 @@ fun CodeHomeScreen(
     onRetryLast: () -> Unit,
     onNewConversation: () -> Unit,
     onOpenKeySettings: () -> Unit,
+    onOpenAllowedApps: () -> Unit = {},
     onHistoryClick: () -> Unit = {},
     onSettingsClick: () -> Unit = {},
     onOpenAssistantMenu: () -> Unit = {},
@@ -180,33 +180,26 @@ fun CodeHomeScreen(
         }
     }
 
-    if (voiceState.isActive) {
-        LiveVoiceSessionView(
-            assistantName = assistantName,
-            micMode = micMode,
-            sphereState = sphereState,
-            voiceState = voiceState,
-            actionLabel = agentStatus.statusText,
-            onToggleMute = onToggleMute,
-            onPttChanged = onPttChanged,
-            onStopVoice = onStopVoice,
-            modifier = modifier
-        )
-        return
-    }
-
     val effectiveState = when {
         agentStatus.isActive -> SphereState.ACTING
         isSending -> SphereState.THINKING
         else -> sphereState
     }
 
-    val stateLabel = when (effectiveState) {
-        SphereState.IDLE -> "PRÊT"
-        SphereState.LISTENING -> "ÉCOUTE"
-        SphereState.THINKING -> "RÉFLÉCHIT"
-        SphereState.SPEAKING -> "PARLE"
-        SphereState.ACTING -> "ACTION"
+    val stateLabel = when {
+        voiceState.isActive && voiceState.isMuted -> "MUET"
+        voiceState.isActive && voiceState.statusLabel.isNotBlank() -> voiceState.statusLabel.uppercase()
+        else -> when (effectiveState) {
+            SphereState.IDLE -> "PRÊT"
+            SphereState.LISTENING -> "ÉCOUTE"
+            SphereState.THINKING -> "RÉFLÉCHIT"
+            SphereState.SPEAKING -> "PARLE"
+            SphereState.ACTING -> "ACTION"
+        }
+    }
+
+    val toggleVoice: () -> Unit = {
+        if (voiceState.isActive) onStopVoice() else onStartVoice()
     }
 
     Column(
@@ -402,8 +395,12 @@ fun CodeHomeScreen(
                         state = effectiveState,
                         audioLevel = voiceState.audioLevel,
                         actionLabel = agentStatus.statusText,
-                        contentDescription = "Toucher pour parler à $assistantName",
-                        onClick = onStartVoice,
+                        contentDescription = if (voiceState.isActive) {
+                            "Toucher pour arrêter la conversation avec $assistantName"
+                        } else {
+                            "Toucher pour parler à $assistantName"
+                        },
+                        onClick = toggleVoice,
                         modifier = Modifier
                             .size(noyauSize)
                             .testTag("home_particle_sphere")
@@ -412,10 +409,32 @@ fun CodeHomeScreen(
                     Spacer(modifier = Modifier.height(12.dp))
 
                     Text(
-                        text = "$stateLabel · TOUCHEZ POUR PARLER",
+                        text = if (voiceState.isActive) {
+                            "$stateLabel · TOUCHEZ LE NOYAU POUR ARRÊTER"
+                        } else {
+                            "$stateLabel · TOUCHEZ POUR PARLER"
+                        },
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (effectiveState == SphereState.ACTING) colors.alertCoral else colors.textSecondary
+                        color = when {
+                            voiceState.isActive && voiceState.isMuted -> colors.alertCoral
+                            effectiveState == SphereState.ACTING -> colors.alertCoral
+                            voiceState.isActive -> colors.accent
+                            else -> colors.textSecondary
+                        }
                     )
+
+                    AnimatedVisibility(visible = voiceState.isActive, enter = fadeIn(), exit = fadeOut()) {
+                        InlineVoiceControlsAndTranscript(
+                            assistantName = assistantName,
+                            micMode = micMode,
+                            voiceState = voiceState,
+                            onToggleMute = onToggleMute,
+                            onPttChanged = onPttChanged,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 14.dp)
+                        )
+                    }
 
                     if (!hasGeminiKey) {
                         Spacer(modifier = Modifier.height(16.dp))
@@ -447,53 +466,55 @@ fun CodeHomeScreen(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(24.dp))
+                    if (!voiceState.isActive) {
+                        Spacer(modifier = Modifier.height(24.dp))
 
-                    // Rangée défilante de 4 raccourcis
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        QuickShortcuts.forEach { shortcut ->
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = colors.surface,
-                                onClick = {
-                                    when (shortcut.id) {
-                                        "news" -> onSendMessage("Donne-moi les actualités du jour")
-                                        "today" -> onNavigateToday()
-                                        "open_app" -> {
-                                            draft = "Ouvre "
-                                            runCatching { focusRequester.requestFocus() }
+                        // Rangée défilante de 4 raccourcis
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            QuickShortcuts.forEach { shortcut ->
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = colors.surface,
+                                    onClick = {
+                                        when (shortcut.id) {
+                                            "news" -> onSendMessage("Donne-moi les actualités du jour")
+                                            "today" -> onNavigateToday()
+                                            "open_app" -> {
+                                                draft = "Ouvre "
+                                                runCatching { focusRequester.requestFocus() }
+                                            }
+                                            "remember" -> {
+                                                draft = "Retiens que "
+                                                runCatching { focusRequester.requestFocus() }
+                                            }
                                         }
-                                        "remember" -> {
-                                            draft = "Retiens que "
-                                            runCatching { focusRequester.requestFocus() }
-                                        }
-                                    }
-                                },
-                                modifier = Modifier.testTag("home_shortcut_${shortcut.id}")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                    },
+                                    modifier = Modifier.testTag("home_shortcut_${shortcut.id}")
                                 ) {
-                                    Icon(
-                                        imageVector = shortcut.icon,
-                                        contentDescription = null,
-                                        tint = colors.accent,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = shortcut.label,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = colors.textPrimary,
-                                        maxLines = 1
-                                    )
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = shortcut.icon,
+                                            contentDescription = null,
+                                            tint = colors.accent,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = shortcut.label,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = colors.textPrimary,
+                                            maxLines = 1
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -516,7 +537,7 @@ fun CodeHomeScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .clip(RoundedCornerShape(14.dp))
-                        .clickable(role = Role.Button, onClick = onStartVoice)
+                        .clickable(role = Role.Button, onClick = toggleVoice)
                         .padding(horizontal = 6.dp, vertical = 4.dp)
                 ) {
                     MiniNoyau(modifier = Modifier.size(26.dp))
@@ -524,7 +545,7 @@ fun CodeHomeScreen(
                     Text(
                         text = stateLabel,
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (effectiveState == SphereState.ACTING) colors.alertCoral else colors.accent
+                        color = if (effectiveState == SphereState.ACTING || voiceState.isMuted) colors.alertCoral else colors.accent
                     )
                 }
                 TextButton(
@@ -542,6 +563,37 @@ fun CodeHomeScreen(
                 }
             }
 
+            AnimatedVisibility(visible = voiceState.isActive, enter = fadeIn(), exit = fadeOut()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 640.dp)
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    NoyauCore(
+                        state = effectiveState,
+                        audioLevel = voiceState.audioLevel,
+                        actionLabel = agentStatus.statusText,
+                        contentDescription = "Toucher pour arrêter la conversation avec $assistantName",
+                        onClick = onStopVoice,
+                        modifier = Modifier
+                            .size(128.dp)
+                            .testTag("home_particle_sphere")
+                    )
+                    InlineVoiceControlsAndTranscript(
+                        assistantName = assistantName,
+                        micMode = micMode,
+                        voiceState = voiceState,
+                        onToggleMute = onToggleMute,
+                        onPttChanged = onPttChanged,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp)
+                    )
+                }
+            }
+
             LazyColumn(
                 state = listState,
                 modifier = Modifier
@@ -553,7 +605,10 @@ fun CodeHomeScreen(
             ) {
                 items(messages, key = { it.id }) { message ->
                     if (message.role == "action") {
-                        ActionResultCard(message = message)
+                        ActionResultCard(
+                            message = message,
+                            onOpenAllowedApps = onOpenAllowedApps
+                        )
                     } else {
                         MessageBubble(
                             message = message,
@@ -700,17 +755,21 @@ fun CodeHomeScreen(
             } else {
                 Surface(
                     shape = CircleShape,
-                    color = colors.accent,
-                    onClick = onStartVoice,
+                    color = if (voiceState.isActive) colors.alertCoral else colors.accent,
+                    onClick = toggleVoice,
                     modifier = Modifier
                         .size(54.dp)
                         .testTag("home_mic_button")
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = Icons.Outlined.Mic,
-                            contentDescription = "Parler à $assistantName",
-                            tint = colors.onAccent,
+                            imageVector = if (voiceState.isActive) Icons.Outlined.Stop else Icons.Outlined.Mic,
+                            contentDescription = if (voiceState.isActive) {
+                                "Arrêter la conversation avec $assistantName"
+                            } else {
+                                "Parler à $assistantName"
+                            },
+                            tint = if (voiceState.isActive) Color(0xFF07110F) else colors.onAccent,
                             modifier = Modifier.size(24.dp)
                         )
                     }
@@ -721,213 +780,132 @@ fun CodeHomeScreen(
 }
 
 @Composable
-private fun LiveVoiceSessionView(
+private fun InlineVoiceControlsAndTranscript(
     assistantName: String,
     micMode: MicMode,
-    sphereState: SphereState,
     voiceState: VoiceUiState,
-    actionLabel: String,
     onToggleMute: () -> Unit,
     onPttChanged: (Boolean) -> Unit,
-    onStopVoice: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val colors = CodeTheme.colors
     Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = 24.dp, vertical = 16.dp),
+        modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.SpaceBetween
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = colors.surface
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = if (voiceState.isMuted) colors.alertCoral.copy(alpha = 0.18f) else colors.surface,
+                onClick = onToggleMute,
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("voice_mute_button")
             ) {
-                StatusDot(
-                    color = when {
-                        voiceState.isMuted -> colors.alertCoral
-                        sphereState == SphereState.ACTING -> colors.alertCoral
-                        else -> colors.accent
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = if (voiceState.isMuted) Icons.Outlined.MicOff else Icons.Outlined.Mic,
+                        contentDescription = null,
+                        tint = if (voiceState.isMuted) colors.alertCoral else colors.textPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = if (voiceState.isMuted) "Réactiver le micro" else "Couper le micro",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (voiceState.isMuted) colors.alertCoral else colors.textPrimary
+                    )
+                }
+            }
+        }
+
+        if (micMode == MicMode.PUSH_TO_TALK) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = if (voiceState.isPttPressed) colors.accent else colors.surface,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 360.dp)
+                    .height(48.dp)
+                    .pointerInput(Unit) {
+                        detectTapGestures(
+                            onPress = {
+                                onPttChanged(true)
+                                tryAwaitRelease()
+                                onPttChanged(false)
+                            }
+                        )
                     }
-                )
-                Spacer(modifier = Modifier.width(8.dp))
+                    .testTag("voice_ptt_button")
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Mic,
+                        contentDescription = null,
+                        tint = if (voiceState.isPttPressed) colors.onAccent else colors.accent,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = if (voiceState.isPttPressed) "Parlez… relâchez" else "Maintenir pour parler",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (voiceState.isPttPressed) colors.onAccent else colors.textPrimary
+                    )
+                }
+            }
+        }
+
+        if (voiceState.userTranscript.isNotBlank()) {
+            Text(
+                text = "« ${voiceState.userTranscript} »",
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.textSecondary,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        if (voiceState.assistantTranscript.isNotBlank()) {
+            CodeCard {
                 Text(
-                    text = voiceState.statusLabel.ifBlank { "ÉCOUTE" }.uppercase(),
-                    style = MaterialTheme.typography.labelMedium,
+                    text = assistantName.uppercase(),
+                    fontFamily = JetBrainsMonoFontFamily,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.accent
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = voiceState.assistantTranscript,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = colors.textPrimary
                 )
-            }
-        }
-
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .widthIn(max = 520.dp)
-                .verticalScroll(rememberScrollState()),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            NoyauCore(
-                state = sphereState,
-                audioLevel = voiceState.audioLevel,
-                actionLabel = actionLabel,
-                contentDescription = "Session vocale active avec $assistantName",
-                onClick = if (micMode == MicMode.CONTINUOUS) onToggleMute else null,
-                modifier = Modifier
-                    .size(236.dp)
-                    .testTag("voice_live_sphere")
-            )
-
-            Spacer(modifier = Modifier.height(24.dp))
-
-            if (voiceState.userTranscript.isNotBlank()) {
-                Text(
-                    text = "« ${voiceState.userTranscript} »",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = colors.textSecondary,
-                    textAlign = TextAlign.Center
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-            }
-
-            if (voiceState.assistantTranscript.isNotBlank()) {
-                CodeCard {
-                    Text(
-                        text = assistantName.uppercase(),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.accent
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = voiceState.assistantTranscript,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = colors.textPrimary
-                    )
-                }
-            }
-        }
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .widthIn(max = 520.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            if (micMode == MicMode.PUSH_TO_TALK) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = if (voiceState.isPttPressed) colors.accent else colors.surface,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(56.dp)
-                        .pointerInput(Unit) {
-                            detectTapGestures(
-                                onPress = {
-                                    onPttChanged(true)
-                                    tryAwaitRelease()
-                                    onPttChanged(false)
-                                }
-                            )
-                        }
-                        .testTag("voice_ptt_button")
-                ) {
-                    Row(
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Mic,
-                            contentDescription = null,
-                            tint = if (voiceState.isPttPressed) colors.onAccent else colors.accent
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = if (voiceState.isPttPressed) "Parlez… relâchez pour envoyer" else "Maintenir pour parler",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = if (voiceState.isPttPressed) colors.onAccent else colors.textPrimary
-                        )
-                    }
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = if (voiceState.isMuted) colors.surfaceElevated else colors.surface,
-                    onClick = onToggleMute,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(52.dp)
-                        .testTag("voice_mute_button")
-                ) {
-                    Row(
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = if (voiceState.isMuted) Icons.Outlined.MicOff else Icons.Outlined.Mic,
-                            contentDescription = null,
-                            tint = if (voiceState.isMuted) colors.alertCoral else colors.textPrimary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = if (voiceState.isMuted) "Réactiver" else "Muet",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = colors.textPrimary
-                        )
-                    }
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = colors.alertCoral,
-                    onClick = onStopVoice,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(52.dp)
-                        .testTag("voice_end_button")
-                ) {
-                    Row(
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.CallEnd,
-                            contentDescription = null,
-                            tint = Color(0xFF07110F),
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Terminer",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = Color(0xFF07110F)
-                        )
-                    }
-                }
             }
         }
     }
 }
 
 @Composable
-private fun ActionResultCard(message: MessageEntity) {
+private fun ActionResultCard(
+    message: MessageEntity,
+    onOpenAllowedApps: () -> Unit = {}
+) {
     val colors = CodeTheme.colors
     val lines = message.text.split("\n", limit = 2)
     val summary = lines.firstOrNull().orEmpty()
     val detail = lines.getOrNull(1).orEmpty()
     val status = message.actionStatus ?: "ok"
+    val showAllowedAppsShortcut = status != "ok" && message.text.contains("Applications autorisées", ignoreCase = true)
     val (icon, tint, label) = when (status) {
         "ok" -> Triple(Icons.Outlined.CheckCircle, colors.success, "Réussi")
         "cancelled" -> Triple(Icons.Outlined.Cancel, colors.textSecondary, "Annulé")
@@ -966,6 +944,20 @@ private fun ActionResultCard(message: MessageEntity) {
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.textSecondary
                         )
+                    }
+                    if (showAllowedAppsShortcut) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        TextButton(
+                            onClick = onOpenAllowedApps,
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                            modifier = Modifier.testTag("action_open_allowed_apps_button")
+                        ) {
+                            Text(
+                                text = "Ouvrir Applications autorisées",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = colors.accent
+                            )
+                        }
                     }
                 }
             }
