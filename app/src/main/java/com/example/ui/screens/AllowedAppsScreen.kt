@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -69,7 +71,7 @@ fun AllowedAppsScreen(
     val installedApps = remember(context) {
         val pm = context.packageManager
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        pm.queryIntentActivities(intent, 0)
+        val launcherApps = pm.queryIntentActivities(intent, 0)
             .mapNotNull { info ->
                 val pkg = info.activityInfo?.packageName ?: return@mapNotNull null
                 if (pkg == context.packageName) return@mapNotNull null
@@ -80,6 +82,24 @@ fun AllowedAppsScreen(
                     isSensitive = AllowedAppsPolicy.isSensitiveApp(pkg, label)
                 )
             }
+            .toMutableList()
+
+        // Inclut toujours « Paramètres » même s'il n'apparaît pas dans CATEGORY_LAUNCHER.
+        val settingsResolved = pm.resolveActivity(Intent(Settings.ACTION_SETTINGS), PackageManager.MATCH_DEFAULT_ONLY)
+        val settingsPkg = settingsResolved?.activityInfo?.packageName?.takeIf { it.isNotBlank() && it != "android" && it != context.packageName }
+        if (settingsPkg != null && launcherApps.none { it.packageName == settingsPkg }) {
+            val rawLabel = settingsResolved.loadLabel(pm)?.toString()?.trim().orEmpty()
+            val label = if (rawLabel.equals("Settings", ignoreCase = true) || rawLabel.isBlank()) "Paramètres" else rawLabel
+            launcherApps.add(
+                InstalledAppEntry(
+                    label = label,
+                    packageName = settingsPkg,
+                    isSensitive = AllowedAppsPolicy.isSensitiveApp(settingsPkg, label)
+                )
+            )
+        }
+
+        launcherApps
             .distinctBy { it.packageName }
             .sortedBy { it.label.lowercase(Locale.FRENCH) }
     }

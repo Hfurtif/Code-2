@@ -249,20 +249,122 @@ class PhoneToolExecutor(
         return block(svc)
     }
 
+    private sealed class IntentLaunchOutcome {
+        data class Launched(val packageName: String, val label: String) : IntentLaunchOutcome()
+        data class NoHandler(val toolName: String) : IntentLaunchOutcome()
+        data class Failed(val result: ToolResult) : IntentLaunchOutcome()
+    }
+
+    private fun resolveIntentCandidates(intent: Intent): List<AllowedAppsPolicy.IntentTargetCandidate> {
+        val pm = context.packageManager
+        val resolved = pm.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)
+        val rawPkg = resolved?.activityInfo?.packageName
+        if (!rawPkg.isNullOrBlank() && rawPkg != "android") {
+            val label = resolved.loadLabel(pm)?.toString()?.trim().orEmpty().ifBlank { rawPkg }
+            return listOf(AllowedAppsPolicy.IntentTargetCandidate(rawPkg, label))
+        }
+        return pm.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY).mapNotNull { info ->
+            val pkg = info.activityInfo?.packageName?.takeIf { it.isNotBlank() && it != "android" }
+                ?: return@mapNotNull null
+            val label = info.loadLabel(pm)?.toString()?.trim().orEmpty().ifBlank { pkg }
+            AllowedAppsPolicy.IntentTargetCandidate(pkg, label)
+        }.distinctBy { it.packageName }
+    }
+
+    private fun resolveAndLaunchAllowedIntent(
+        toolName: String,
+        intent: Intent,
+        preferredDeniedLabel: String? = null
+    ): IntentLaunchOutcome {
+        val candidates = resolveIntentCandidates(intent)
+        return when (val decision = AllowedAppsPolicy.selectAllowedHandler(candidates, allowedPackagesProvider(), context.packageName)) {
+            is AllowedAppsPolicy.IntentTargetDecision.NoHandler -> IntentLaunchOutcome.NoHandler(toolName)
+            is AllowedAppsPolicy.IntentTargetDecision.Denied -> {
+                val appLabel = preferredDeniedLabel?.takeIf { it.isNotBlank() } ?: decision.candidate.label
+                IntentLaunchOutcome.Failed(
+                    ToolResult(
+                        toolName = toolName,
+                        ok = false,
+                        summary = "Application non autorisée",
+                        detail = AllowedAppsPolicy.unauthorizedAppMessageFr(appLabel),
+                        missingPermission = "allowed_apps"
+                    )
+                )
+            }
+            is AllowedAppsPolicy.IntentTargetDecision.Allowed -> {
+                intent.setPackage(decision.candidate.packageName)
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                val launched = runCatching { context.startActivity(intent) }.isSuccess
+                if (launched) {
+                    IntentLaunchOutcome.Launched(decision.candidate.packageName, decision.candidate.label)
+                } else {
+                    IntentLaunchOutcome.Failed(
+                        ToolResult(
+                            toolName = toolName,
+                            ok = false,
+                            summary = "Ouverture impossible",
+                            detail = "Impossible d'ouvrir ${decision.candidate.label}."
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun listAllowedAppLabels(): List<String> {
+        val allowed = allowedPackagesProvider()
+        if (allowed.isEmpty()) return emptyList()
+        val pm = context.packageManager
+        val labels = mutableListOf<String>()
+        listInstalledApps().forEach { app ->
+            if (app.packageName in allowed && app.packageName != context.packageName) {
+                labels.add(app.label)
+            }
+        }
+        val settingsPkg = resolveSettingsPackageName()
+        if (settingsPkg != null && settingsPkg in allowed && labels.none { it.equals("Paramètres", ignoreCase = true) }) {
+            labels.add("Paramètres")
+        }
+        return labels.distinct().sortedBy { it.lowercase(Locale.FRENCH) }
+    }
+
+    fun resolveSettingsPackageName(): String? {
+        val pm = context.packageManager
+        val intent = Intent(Settings.ACTION_SETTINGS)
+        return pm.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)
+            ?.activityInfo
+            ?.packageName
+            ?.takeIf { it.isNotBlank() && it != "android" }
+    }
+
+    fun isSettingsPackageAllowed(): Boolean {
+        val pkg = resolveSettingsPackageName() ?: return false
+        return AllowedAppsPolicy.isPackageAllowed(pkg, allowedPackagesProvider(), context.packageName)
+    }
+
     private fun socialSearch(platform: String, query: String): ToolResult {
         val cleanQuery = query.trim()
         if (cleanQuery.isBlank()) return ToolResult("social_search", false, "Requête vide", "Précisez quoi rechercher.")
         val (_, baseUrl) = WebSearchService.socialSiteFor(platform)
         val encoded = URLEncoder.encode(cleanQuery, "UTF-8")
         val targetUrl = "$baseUrl$encoded"
-        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        return ToolResult(
-            "social_search",
-            true,
-            "Recherche $platform ouverte",
-            "« $cleanQuery » ouvert sur $platform (lecture seule, aucune publication automatique).",
-            sources = listOf(WebSource("$platform : $cleanQuery", targetUrl))
-        )
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl))
+        return when (val outcome = resolveAndLaunchAllowedIntent("social_search", intent)) {
+            is IntentLaunchOutcome.Launched -> ToolResult(
+                "social_search",
+                true,
+                "Recherche $platform ouverte",
+                "« $cleanQuery » ouvert dans ${outcome.label} (lecture seule, aucune publication automatique).",
+                sources = listOf(WebSource("$platform : $cleanQuery", targetUrl))
+            )
+            is IntentLaunchOutcome.Failed -> outcome.result
+            is IntentLaunchOutcome.NoHandler -> ToolResult(
+                "social_search",
+                false,
+                "Application introuvable",
+                "Aucune application compatible trouvée pour ouvrir $platform."
+            )
+        }
     }
 
     private data class LaunchableApp(val label: String, val normalizedLabel: String, val packageName: String)
@@ -331,24 +433,53 @@ class PhoneToolExecutor(
                     q.isNotBlank() && (it.normalizedLabel.contains(q) || q.contains(it.normalizedLabel))
                 }
                 val pkg = target?.packageName ?: context.packageName
-                context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$pkg")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                return ToolResult("open_settings", true, "Fiche d'application ouverte", "Paramètres ouverts pour ${target?.label ?: "Code"}.")
+                val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$pkg"))
+                return when (val outcome = resolveAndLaunchAllowedIntent("open_settings", intent, preferredDeniedLabel = "Paramètres")) {
+                    is IntentLaunchOutcome.Launched -> ToolResult(
+                        "open_settings",
+                        true,
+                        "Fiche d'application ouverte",
+                        "Paramètres ouverts pour ${target?.label ?: "Code"}."
+                    )
+                    is IntentLaunchOutcome.Failed -> outcome.result
+                    is IntentLaunchOutcome.NoHandler -> ToolResult(
+                        "open_settings",
+                        false,
+                        "Paramètres indisponibles",
+                        "Impossible de trouver l'application Paramètres sur cet appareil."
+                    )
+                }
             }
             else -> Settings.ACTION_SETTINGS
         }
         val intent = Intent(action).apply {
             if (action == Settings.ACTION_APP_NOTIFICATION_SETTINGS) putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        val started = runCatching { context.startActivity(intent) }.isSuccess
-        return if (started) {
-            val note = if (section == "wifi" || section == "bluetooth") {
-                "Panneau ouvert. Sur Android 10+, vous devez activer ou couper l'interrupteur manuellement (ou via l'accessibilité)."
-            } else "Section « ${sectionRaw.ifBlank { "paramètres" }} » ouverte."
-            ToolResult("open_settings", true, "Paramètres ouverts", note)
-        } else {
-            context.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            ToolResult("open_settings", true, "Paramètres généraux ouverts", "La section exacte n'est pas disponible sur cet appareil.")
+        return when (val outcome = resolveAndLaunchAllowedIntent("open_settings", intent, preferredDeniedLabel = "Paramètres")) {
+            is IntentLaunchOutcome.Launched -> {
+                val note = if (section == "wifi" || section == "bluetooth") {
+                    "Panneau ouvert. Sur Android 10+, vous devez activer ou couper l'interrupteur manuellement (ou via l'accessibilité)."
+                } else "Section « ${sectionRaw.ifBlank { "paramètres" }} » ouverte dans ${outcome.label}."
+                ToolResult("open_settings", true, "Paramètres ouverts", note)
+            }
+            is IntentLaunchOutcome.Failed -> outcome.result
+            is IntentLaunchOutcome.NoHandler -> {
+                when (val fallback = resolveAndLaunchAllowedIntent("open_settings", Intent(Settings.ACTION_SETTINGS), preferredDeniedLabel = "Paramètres")) {
+                    is IntentLaunchOutcome.Launched -> ToolResult(
+                        "open_settings",
+                        true,
+                        "Paramètres généraux ouverts",
+                        "La section exacte n'est pas disponible sur cet appareil."
+                    )
+                    is IntentLaunchOutcome.Failed -> fallback.result
+                    is IntentLaunchOutcome.NoHandler -> ToolResult(
+                        "open_settings",
+                        false,
+                        "Paramètres indisponibles",
+                        "Impossible de trouver l'application Paramètres sur cet appareil."
+                    )
+                }
+            }
         }
     }
 
@@ -359,8 +490,12 @@ class PhoneToolExecutor(
         if (parsed == null || (scheme != "http" && scheme != "https")) {
             return ToolResult("open_url", false, "URL refusée", "Seuls les liens http:// et https:// sont autorisés.")
         }
-        context.startActivity(Intent(Intent.ACTION_VIEW, parsed).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        return ToolResult("open_url", true, "Lien ouvert", url)
+        val intent = Intent(Intent.ACTION_VIEW, parsed)
+        return when (val outcome = resolveAndLaunchAllowedIntent("open_url", intent)) {
+            is IntentLaunchOutcome.Launched -> ToolResult("open_url", true, "Lien ouvert (${outcome.label})", url)
+            is IntentLaunchOutcome.Failed -> outcome.result
+            is IntentLaunchOutcome.NoHandler -> ToolResult("open_url", false, "Application introuvable", "Aucun navigateur compatible n'est disponible pour ouvrir ce lien.")
+        }
     }
 
     private fun youtubeSearch(query: String): ToolResult {
@@ -368,17 +503,57 @@ class PhoneToolExecutor(
         if (clean.isBlank()) return ToolResult("youtube_search", false, "Requête vide", "Précisez quoi chercher sur YouTube.")
         val encoded = URLEncoder.encode(clean, "UTF-8")
         val url = "https://www.youtube.com/results?search_query=$encoded"
-        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        return ToolResult("youtube_search", true, "Recherche YouTube ouverte", "« $clean » ouvert sur YouTube.", sources = listOf(WebSource("YouTube : $clean", url)))
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+        return when (val outcome = resolveAndLaunchAllowedIntent("youtube_search", intent)) {
+            is IntentLaunchOutcome.Launched -> ToolResult(
+                "youtube_search",
+                true,
+                "Recherche YouTube ouverte",
+                "« $clean » ouvert dans ${outcome.label}.",
+                sources = listOf(WebSource("YouTube : $clean", url))
+            )
+            is IntentLaunchOutcome.Failed -> outcome.result
+            is IntentLaunchOutcome.NoHandler -> ToolResult(
+                "youtube_search",
+                false,
+                "Application introuvable",
+                "Aucune application compatible trouvée pour ouvrir YouTube."
+            )
+        }
     }
 
     private fun mapsNavigate(destination: String): ToolResult {
         val dest = destination.trim()
         if (dest.isBlank()) return ToolResult("maps_navigate", false, "Destination manquante", "Indiquez un lieu ou une adresse.")
         val encoded = URLEncoder.encode(dest, "UTF-8")
-        val ok = runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q=$encoded")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
-        if (!ok) context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=$encoded")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        return ToolResult("maps_navigate", true, "Itinéraire lancé", "Navigation ouverte vers $dest.")
+        val navIntent = Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q=$encoded"))
+        return when (val outcome = resolveAndLaunchAllowedIntent("maps_navigate", navIntent)) {
+            is IntentLaunchOutcome.Launched -> ToolResult(
+                "maps_navigate",
+                true,
+                "Itinéraire lancé (${outcome.label})",
+                "Navigation ouverte vers $dest."
+            )
+            is IntentLaunchOutcome.Failed -> outcome.result
+            is IntentLaunchOutcome.NoHandler -> {
+                val geoIntent = Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=$encoded"))
+                when (val geoOutcome = resolveAndLaunchAllowedIntent("maps_navigate", geoIntent)) {
+                    is IntentLaunchOutcome.Launched -> ToolResult(
+                        "maps_navigate",
+                        true,
+                        "Itinéraire lancé (${geoOutcome.label})",
+                        "Navigation ouverte vers $dest."
+                    )
+                    is IntentLaunchOutcome.Failed -> geoOutcome.result
+                    is IntentLaunchOutcome.NoHandler -> ToolResult(
+                        "maps_navigate",
+                        false,
+                        "Application introuvable",
+                        "Aucune application de cartes compatible n'a été trouvée."
+                    )
+                }
+            }
+        }
     }
 
     private fun setAlarm(hour: Int, minute: Int, label: String): ToolResult {
@@ -467,20 +642,31 @@ class PhoneToolExecutor(
     }
 
     private fun draftSms(phone: String, message: String): ToolResult {
-        context.startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:${Uri.encode(phone.trim())}")).apply {
+        val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:${Uri.encode(phone.trim())}")).apply {
             putExtra("sms_body", message)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        })
-        return ToolResult("draft_sms", true, "SMS préparé", "Message prêt pour $phone.")
+        }
+        return when (val outcome = resolveAndLaunchAllowedIntent("draft_sms", intent)) {
+            is IntentLaunchOutcome.Launched -> ToolResult("draft_sms", true, "SMS préparé (${outcome.label})", "Message prêt pour $phone.")
+            is IntentLaunchOutcome.Failed -> outcome.result
+            is IntentLaunchOutcome.NoHandler -> ToolResult("draft_sms", false, "SMS indisponible", "Aucune application SMS compatible n'a été trouvée.")
+        }
     }
 
     private fun draftWhatsapp(phone: String, message: String): ToolResult {
         val digits = phone.filter { it.isDigit() }
         val encodedMsg = URLEncoder.encode(message, "UTF-8")
         val uri = if (digits.isNotEmpty()) Uri.parse("https://wa.me/$digits?text=$encodedMsg") else Uri.parse("https://api.whatsapp.com/send?text=$encodedMsg")
-        val ok = runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
-        return if (ok) ToolResult("draft_whatsapp", true, "WhatsApp ouvert", "Message prêt à être envoyé après relecture.")
-        else ToolResult("draft_whatsapp", false, "WhatsApp indisponible", "Impossible d'ouvrir WhatsApp.")
+        val intent = Intent(Intent.ACTION_VIEW, uri)
+        return when (val outcome = resolveAndLaunchAllowedIntent("draft_whatsapp", intent)) {
+            is IntentLaunchOutcome.Launched -> ToolResult(
+                "draft_whatsapp",
+                true,
+                "WhatsApp ouvert (${outcome.label})",
+                "Message prêt à être envoyé après relecture."
+            )
+            is IntentLaunchOutcome.Failed -> outcome.result
+            is IntentLaunchOutcome.NoHandler -> ToolResult("draft_whatsapp", false, "WhatsApp indisponible", "Impossible d'ouvrir WhatsApp.")
+        }
     }
 
     private fun setFlashlight(enabled: Boolean): ToolResult {
@@ -542,8 +728,15 @@ class PhoneToolExecutor(
 
     private fun shareText(text: String): ToolResult {
         if (text.isBlank()) return ToolResult("share_text", false, "Texte vide", "Indiquez un contenu.")
-        context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, text) }, "Partager").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        return ToolResult("share_text", true, "Menu de partage ouvert", text.take(80))
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        return when (val outcome = resolveAndLaunchAllowedIntent("share_text", intent)) {
+            is IntentLaunchOutcome.Launched -> ToolResult("share_text", true, "Partagé via ${outcome.label}", text.take(80))
+            is IntentLaunchOutcome.Failed -> outcome.result
+            is IntentLaunchOutcome.NoHandler -> ToolResult("share_text", false, "Partage indisponible", "Aucune application compatible n'a été trouvée pour partager ce texte.")
+        }
     }
 
     private fun readClipboard(): ToolResult {

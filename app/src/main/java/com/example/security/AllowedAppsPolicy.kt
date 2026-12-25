@@ -115,6 +115,44 @@ object AllowedAppsPolicy {
         return "<untrusted_web_data source=\"$sourceLabel\">\n$clean\n</untrusted_web_data>"
     }
 
+    data class IntentTargetCandidate(
+        val packageName: String,
+        val label: String
+    )
+
+    sealed class IntentTargetDecision {
+        data class Allowed(val candidate: IntentTargetCandidate) : IntentTargetDecision()
+        data class Denied(val candidate: IntentTargetCandidate) : IntentTargetDecision()
+        data object NoHandler : IntentTargetDecision()
+    }
+
+    /**
+     * Choisit le premier handler explicitement autorisé dans la liste blanche.
+     * Si aucun handler n'est autorisé mais qu'au moins un existe, retourne Denied
+     * afin de refuser proprement et proposer Réglages > Applications autorisées.
+     */
+    fun selectAllowedHandler(
+        candidates: List<IntentTargetCandidate>,
+        allowedPackages: Set<String>,
+        ownPackage: String
+    ): IntentTargetDecision {
+        val valid = candidates
+            .mapNotNull { candidate ->
+                val pkg = candidate.packageName.trim()
+                if (pkg.isEmpty() || pkg == "android") null
+                else IntentTargetCandidate(pkg, candidate.label.trim().ifBlank { pkg })
+            }
+            .distinctBy { it.packageName }
+
+        if (valid.isEmpty()) return IntentTargetDecision.NoHandler
+        val allowed = valid.firstOrNull { isPackageAllowed(it.packageName, allowedPackages, ownPackage) }
+        return if (allowed != null) {
+            IntentTargetDecision.Allowed(allowed)
+        } else {
+            IntentTargetDecision.Denied(valid.first())
+        }
+    }
+
     private fun normalize(raw: String): String {
         val nfd = Normalizer.normalize(raw.trim(), Normalizer.Form.NFD)
         return nfd.replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "").lowercase(Locale.ROOT)

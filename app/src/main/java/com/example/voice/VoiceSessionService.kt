@@ -6,8 +6,10 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.Network
@@ -22,6 +24,7 @@ import com.example.data.local.MicMode
 import com.example.data.local.db.CodeDatabase
 import com.example.data.local.db.CodeRepository
 import com.example.data.security.ApiKeyStore
+import com.example.security.LockScreenGuard
 import com.example.tools.CodeSystemPrompt
 import com.example.tools.ToolOrchestrator
 import com.example.ui.VoiceUiState
@@ -61,9 +64,11 @@ class VoiceSessionService : Service() {
     private var wifiLock: WifiManager.WifiLock? = null
     private var connectivityManager: ConnectivityManager? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var screenOffReceiver: BroadcastReceiver? = null
 
     private var silenceJob: Job? = null
     private var reconnectJob: Job? = null
+    private var lockCheckJob: Job? = null
 
     private val userTranscriptBuffer = StringBuilder()
     private val assistantTranscriptBuffer = StringBuilder()
@@ -88,6 +93,9 @@ class VoiceSessionService : Service() {
 
     @Volatile
     private var isMuted: Boolean = false
+
+    @Volatile
+    private var sessionIncludesMemories: Boolean = false
 
     override fun onCreate() {
         super.onCreate()
@@ -307,6 +315,7 @@ class VoiceSessionService : Service() {
         touchActivity()
         acquireLocks()
         registerNetworkCallback()
+        registerScreenOffReceiver()
         startSilenceWatchdog()
 
         serviceScope.launch {
@@ -336,8 +345,25 @@ class VoiceSessionService : Service() {
         repo.ensurePrimaryAssistant()
         val assistant = repo.assistants.first().firstOrNull { it.id == prefs.activeAssistantId }
             ?: CodeDatabase.defaultPrimaryAssistant()
-        val memories = repo.memories.first()
-        val systemInstruction = CodeSystemPrompt.build(assistant, prefs, memories, isVoice = true)
+        val isLocked = LockScreenGuard.isDeviceLocked(applicationContext)
+        val memories = if (LockScreenGuard.shouldIncludeMemories(isLocked)) {
+            repo.memories.first()
+        } else {
+            emptyList()
+        }
+        sessionIncludesMemories = LockScreenGuard.shouldIncludeMemories(isLocked) && memories.isNotEmpty()
+        val systemInstruction = CodeSystemPrompt.build(
+            assistant = assistant,
+            prefs = prefs,
+            memories = memories,
+            isVoice = true,
+            isDeviceLocked = isLocked
+        )
+        // Ne pas reprendre une ancienne session ayant eu des souvenirs si le téléphone est verrouillé.
+        val safeHandle = if (isReconnect && !isLocked) resumptionHandle else null
+        if (isLocked) {
+            resumptionHandle = null
+        }
 
         liveClient.start(
             apiKey = apiKey,
@@ -346,7 +372,7 @@ class VoiceSessionService : Service() {
             systemInstruction = systemInstruction,
             pushToTalk = prefs.micMode == MicMode.PUSH_TO_TALK,
             antiEchoMode = prefs.antiEchoMode,
-            resumptionHandle = if (isReconnect) resumptionHandle else null
+            resumptionHandle = safeHandle
         )
     }
 
@@ -404,6 +430,7 @@ class VoiceSessionService : Service() {
         resumptionHandle = null
         reconnectAttempt = 0
         isMuted = false
+        sessionIncludesMemories = false
 
         runCatching { liveClient.stop() }
         _sphereState.value = SphereState.IDLE
@@ -490,7 +517,10 @@ class VoiceSessionService : Service() {
         silenceJob = null
         reconnectJob?.cancel()
         reconnectJob = null
+        lockCheckJob?.cancel()
+        lockCheckJob = null
         unregisterNetworkCallback()
+        unregisterScreenOffReceiver()
         runCatching {
             if (wakeLock?.isHeld == true) wakeLock?.release()
         }
@@ -499,6 +529,41 @@ class VoiceSessionService : Service() {
             if (wifiLock?.isHeld == true) wifiLock?.release()
         }
         wifiLock = null
+    }
+
+    private fun registerScreenOffReceiver() {
+        if (screenOffReceiver != null) return
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                if (intent?.action != Intent.ACTION_SCREEN_OFF) return
+                if (!sessionRunning || explicitStopRequested || !sessionIncludesMemories) return
+                lockCheckJob?.cancel()
+                lockCheckJob = serviceScope.launch {
+                    delay(1200L)
+                    if (!sessionRunning || explicitStopRequested || !sessionIncludesMemories) return@launch
+                    if (LockScreenGuard.isDeviceLocked(applicationContext)) {
+                        // Purge les souvenirs du contexte modèle si le téléphone se verrouille en cours de session.
+                        sessionIncludesMemories = false
+                        resumptionHandle = null
+                        reconnectAttempt = 0
+                        val apiKey = apiKeyStore.getGeminiKey().orEmpty()
+                        if (apiKey.isNotBlank()) {
+                            connectLiveClient(apiKey, isReconnect = false)
+                        }
+                    }
+                }
+            }
+        }
+        screenOffReceiver = receiver
+        runCatching {
+            registerReceiver(receiver, IntentFilter(Intent.ACTION_SCREEN_OFF))
+        }
+    }
+
+    private fun unregisterScreenOffReceiver() {
+        val receiver = screenOffReceiver ?: return
+        screenOffReceiver = null
+        runCatching { unregisterReceiver(receiver) }
     }
 
     private fun registerNetworkCallback() {

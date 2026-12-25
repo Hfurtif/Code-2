@@ -109,4 +109,58 @@ class AllowedAppsPolicyTest {
         assertEquals("https://example.org/article?id=42", url)
         assertNull(WebBrowserRunner.extractUrlFromScreen("app=com.android.chrome\n«Sans lien»"))
     }
+
+    @Test
+    fun selectAllowedHandlerEnforcesAllowlistForIndirectIntents() {
+        val chrome = AllowedAppsPolicy.IntentTargetCandidate("com.android.chrome", "Chrome")
+        val firefox = AllowedAppsPolicy.IntentTargetCandidate("org.mozilla.firefox", "Firefox")
+        val resolver = AllowedAppsPolicy.IntentTargetCandidate("android", "Android System")
+
+        // Aucune app autorisée -> refusé avec la première app réelle (jamais le resolver "android")
+        val denied = AllowedAppsPolicy.selectAllowedHandler(
+            candidates = listOf(resolver, chrome, firefox),
+            allowedPackages = emptySet(),
+            ownPackage = ownPkg
+        )
+        assertTrue(denied is AllowedAppsPolicy.IntentTargetDecision.Denied)
+        assertEquals("com.android.chrome", (denied as AllowedAppsPolicy.IntentTargetDecision.Denied).candidate.packageName)
+
+        // Firefox autorisé -> choisit explicitement Firefox
+        val allowed = AllowedAppsPolicy.selectAllowedHandler(
+            candidates = listOf(resolver, chrome, firefox),
+            allowedPackages = setOf("org.mozilla.firefox"),
+            ownPackage = ownPkg
+        )
+        assertTrue(allowed is AllowedAppsPolicy.IntentTargetDecision.Allowed)
+        assertEquals("org.mozilla.firefox", (allowed as AllowedAppsPolicy.IntentTargetDecision.Allowed).candidate.packageName)
+
+        // Aucun handler valide -> NoHandler
+        val none = AllowedAppsPolicy.selectAllowedHandler(
+            candidates = listOf(resolver),
+            allowedPackages = setOf("com.android.chrome"),
+            ownPackage = ownPkg
+        )
+        assertEquals(AllowedAppsPolicy.IntentTargetDecision.NoHandler, none)
+    }
+
+    @Test
+    fun agentRunnerRestrictsLauncherActionsAndDetectsLauncherPackage() {
+        val launchers = setOf("com.google.android.apps.nexuslauncher", "com.sec.android.app.launcher")
+        assertTrue(com.example.accessibility.AgentRunner.isLauncherPackage("com.google.android.apps.nexuslauncher", launchers))
+        assertFalse(com.example.accessibility.AgentRunner.isLauncherPackage("com.android.chrome", launchers))
+        assertFalse(com.example.accessibility.AgentRunner.isLauncherPackage(null, launchers))
+
+        assertTrue(com.example.accessibility.AgentRunner.isActionAllowedOnLauncher("open_app"))
+        assertTrue(com.example.accessibility.AgentRunner.isActionAllowedOnLauncher("home"))
+        assertTrue(com.example.accessibility.AgentRunner.isActionAllowedOnLauncher("back"))
+        assertTrue(com.example.accessibility.AgentRunner.isActionAllowedOnLauncher("done"))
+        assertTrue(com.example.accessibility.AgentRunner.isActionAllowedOnLauncher("stop"))
+
+        assertFalse(com.example.accessibility.AgentRunner.isActionAllowedOnLauncher("tap"))
+        assertFalse(com.example.accessibility.AgentRunner.isActionAllowedOnLauncher("long_press"))
+        assertFalse(com.example.accessibility.AgentRunner.isActionAllowedOnLauncher("swipe"))
+        assertFalse(com.example.accessibility.AgentRunner.isActionAllowedOnLauncher("scroll"))
+        assertFalse(com.example.accessibility.AgentRunner.isActionAllowedOnLauncher("type_text"))
+        assertFalse(com.example.accessibility.AgentRunner.isActionAllowedOnLauncher("open_settings"))
+    }
 }

@@ -104,6 +104,9 @@ class GeminiLiveClient(
     @Volatile
     private var explicitStop: Boolean = false
 
+    @Volatile
+    private var socketGeneration: Long = 0L
+
     fun start(
         apiKey: String,
         model: String,
@@ -131,8 +134,10 @@ class GeminiLiveClient(
         val request = Request.Builder().url(url).build()
 
         callbacks.onThinking()
+        val myGeneration = ++socketGeneration
         webSocket = okHttpClient.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                if (myGeneration != socketGeneration) return
                 val setupModel = if (model.startsWith("models/")) model else "models/$model"
                 val setupPayload = JSONObject().put(
                     "setup",
@@ -181,6 +186,7 @@ class GeminiLiveClient(
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                if (myGeneration != socketGeneration) return
                 val code = response?.code
                 val msg = when (code) {
                     401, 403 -> "Clé API invalide ou accès refusé pour Gemini Live."
@@ -193,6 +199,7 @@ class GeminiLiveClient(
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                if (myGeneration != socketGeneration) return
                 cleanupAudio()
                 val friendly = if (code == 1000) null else "Session terminée ($code)."
                 callbacks.onClosed(friendly, wasExplicitStop = explicitStop || code == 1000)

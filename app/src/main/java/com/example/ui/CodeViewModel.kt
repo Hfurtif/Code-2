@@ -25,6 +25,7 @@ import com.example.data.network.WebSearchService
 import com.example.data.network.WebSource
 import com.example.data.security.ApiKeyStore
 import com.example.reminders.ReminderScheduler
+import com.example.security.LockScreenGuard
 import com.example.tools.CodeSystemPrompt
 import com.example.tools.PendingConfirmation
 import com.example.tools.PhoneToolExecutor
@@ -343,7 +344,14 @@ class CodeViewModel(application: Application) : AndroidViewModel(application) {
             val apiKey = apiKeyStore.getGeminiKey().orEmpty()
             val prefs = preferences.value
             val history = repo.getHistoryForApi(convId)
-            val systemPrompt = CodeSystemPrompt.build(assistant, prefs, memories.value, isVoice = false)
+            val isLocked = LockScreenGuard.isDeviceLocked(getApplication())
+            val systemPrompt = CodeSystemPrompt.build(
+                assistant = assistant,
+                prefs = prefs,
+                memories = if (isLocked) emptyList() else memories.value,
+                isVoice = false,
+                isDeviceLocked = isLocked
+            )
             val collectedSources = mutableListOf<WebSource>()
 
             when (val result = geminiClient.generateReplyWithTools(

@@ -53,7 +53,7 @@ class ToolOrchestrator(private val appContext: Context) {
     private var cachedAllowedPackages: Set<String> = emptySet()
 
     private val toolExecutor = PhoneToolExecutor(appContext) { cachedAllowedPackages }
-    private val agentRunner = AgentRunner(appContext) { cachedAllowedPackages }
+    private val agentRunner = AgentRunner(appContext, toolExecutor) { cachedAllowedPackages }
     private val webBrowserRunner = WebBrowserRunner(appContext, webSearchService)
 
     init {
